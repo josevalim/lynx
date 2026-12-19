@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Unreleased
+
+### Enhancements
+
+* Model `ets:update_counter/3,4`, including lists of operations, thresholds and default objects
+
 ## v0.4.0
 
 ### Enhancements

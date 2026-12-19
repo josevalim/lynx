@@ -51,7 +51,8 @@ private def withSelf (me : Term) : Term → Term
 sends what it found, one writes the table in every way and sends what it got
 back, one sends whether `b` is a key and the second element of the object with
 key `a`, one reads and writes the table in every way and sends what it got
-back, one inserts `{a, Value}` and sends `ok`, one looks up `a`, inserts
+back, one increments a counter and sends what it got back,
+one inserts `{a, Value}` and sends `ok`, one looks up `a`, inserts
 `{b, 1}` and sends what it got back, one sets options of the table and sends
 what it got back, one creates a table holding `{a, 1}`, sends it, and
 ends, one gives the table to a process and sends what it got back, one takes a
@@ -107,6 +108,13 @@ private def functions : Term.FunTable := [
         let dropped ← attempt (ets.«delete/1» dispatcher table)
         «send/2» dispatcher root (.tuple #[found, member, element, defaulted, inserted, insertedNew, updated,
           deletedObject, deleted, after, dropped])
+      | _ => .error .exhausted },
+  { module := "test", name := "increments", arity := 0, entry := .effectful fun dispatcher captures _ =>
+      match captures.toList with
+      | [table, root] => do
+        let count ← Result.handle (ets.«update_counter/4» dispatcher table a (.tuple #[.integer 2, .integer 1])
+          (.tuple #[b, .integer 0, .atom "child"])) fun exception => .ok (.tuple #[.atom "error", exception.reason])
+        «send/2» dispatcher root count
       | _ => .error .exhausted },
   { module := "test", name := "inserts", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
@@ -335,6 +343,29 @@ theorem set_operations :
           inherited]))) = true := by
   decide_check
 
+/-- `do_update_counter` in `erl_db.c` applies repeated increments in order.
+A negative increment resets a result strictly below the threshold, any
+other increment one strictly above. An empty list still inserts the default
+with its key replaced. -/
+theorem counters :
+    Concurrent.Kernel.check (only (list [
+        .nil, .integer (2 ^ 59), .integer 5, list [.integer 6, .integer 0, .integer (-1), .integer 8],
+        list [.integer 7], list [.tuple #[a, .integer 7, .integer 5]]]) ·.outcome) 32
+      (.start {} (do
+        let table ← ets.«new/2» dispatcher (.atom "t") .nil
+        let empty ← ets.«update_counter/4» dispatcher table a .nil (.tuple #[b, .integer (2 ^ 59 - 1), .integer 3])
+        let next ← ets.«update_counter/3» dispatcher table a (.integer 1)
+        let other ← ets.«update_counter/4» dispatcher table a (.tuple #[.integer 3, .integer 2]) (.tuple #[b])
+        let repeated ← ets.«update_counter/3» dispatcher table a (list [
+          .tuple #[.integer 2, .integer 0, .integer 5, .integer 6],
+          .tuple #[.integer 2, .integer 1, .integer 6, .integer 0],
+          .tuple #[.integer 2, .integer (-1), .integer (-1), .integer 8],
+          .tuple #[.integer 2, .integer (-1), .integer (-1), .integer 8]])
+        let single ← ets.«update_counter/3» dispatcher table a (list [.tuple #[.integer 2, .integer (-1)]])
+        let found ← ets.«lookup/2» dispatcher table a
+        pure (list [empty, next, other, repeated, single, found]))) = true := by
+  decide_check
+
 /-- The operations on a `bag`, as `erl_db_hash.c` answers them. `bag` undoes
 `duplicate_bag` given before it, and `set` does not undo `bag`. An object
 exactly equal to one with its key is not inserted again, from a list too, but
@@ -558,6 +589,61 @@ theorem access_from_others :
         let kept ← ets.«lookup/2» dispatcher owned a
         pure (list [fromPublic, dropped, fromPrivate, kept]))) = true := by
   decide_check
+
+/-- Invalid increments neither insert a default nor partly update an object.
+Even an existing key needs a valid default, and only the owner writes a
+protected table. -/
+theorem invalid_counters :
+    Concurrent.Kernel.check (only (list [
+        badarg, badarg, .nil, badarg, badarg, badarg, badarg, badarg, badarg, badarg,
+        list [.tuple #[a, .integer 2, b]]]) ·.outcome) 64
+      (.start {} (do
+        let table ← ets.«new/2» dispatcher (.atom "t") .nil
+        let increment := Term.tuple #[.integer 2, .integer 1]
+        let absent ← attempt (ets.«update_counter/3» dispatcher table a .nil)
+        let beyond ← attempt (ets.«update_counter/4» dispatcher table a increment (.tuple #[b]))
+        let missing ← ets.«lookup/2» dispatcher table a
+        let _ ← ets.«insert/2» dispatcher table (.tuple #[a, .integer 2, b])
+        let invalid ← attempt (ets.«update_counter/4» dispatcher table a increment (.tuple #[]))
+        let key ← attempt (ets.«update_counter/3» dispatcher table a (.tuple #[.integer 1, .integer 1]))
+        let partly ← attempt (ets.«update_counter/3» dispatcher table a (list [increment, .tuple #[.integer 3, .integer 1]]))
+        let improper ← attempt (ets.«update_counter/3» dispatcher table a (.cons increment b))
+        let malformed ← attempt (ets.«update_counter/3» dispatcher table a (.tuple #[.integer 2, .integer 1, a, b]))
+        let bag ← ets.«new/2» dispatcher (.atom "t") (list [.atom "bag"])
+        let rejected ← attempt (ets.«update_counter/4» dispatcher bag a increment (object a (.integer 0)))
+        let root ← «self/0» dispatcher
+        let _ ← «spawn/1» dispatcher (child "increments" #[table, root])
+        let protectedWrite ← receiveAny
+        let found ← ets.«lookup/2» dispatcher table a
+        pure (list [absent, beyond, missing, invalid, key, partly, improper, malformed, rejected,
+          protectedWrite, found]))) = true := by
+  decide_check
+
+/-- Two increments racing on an absent key: each receives a different
+count, and the object retains the first writer's other fields. -/
+private def countersRace : Result := do
+  let root ← «self/0» dispatcher
+  let table ← ets.«new/2» dispatcher (.atom "t") (list [.atom "public"])
+  let _ ← «spawn/1» dispatcher (child "increments" #[table, root])
+  let parent ← ets.«update_counter/4» dispatcher table a (.integer 1) (.tuple #[b, .integer 0, .atom "parent"])
+  let other ← receiveAny
+  let found ← ets.«lookup/2» dispatcher table a
+  pure (.tuple #[parent, other, found])
+
+private def parentFirst : Term := .tuple #[.integer 1, .integer 2, list [.tuple #[a, .integer 2, .atom "parent"]]]
+private def childFirst : Term := .tuple #[.integer 2, .integer 1, list [.tuple #[a, .integer 2, .atom "child"]]]
+
+theorem counters_race :
+    Concurrent.Kernel.check (oneOf [parentFirst, childFirst] ·.outcome) 64 (.start {} countersRace) = true := by
+  decide_check
+
+theorem parent_increments_first : Lynx.reachable countersRace (.ok parentFirst) :=
+  Lynx.reachable_of_schedule countersRace (exactly parentFirst) (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+theorem child_increments_first : Lynx.reachable countersRace (.ok childFirst) :=
+  Lynx.reachable_of_schedule countersRace (exactly childFirst) (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
 
 /-- Two processes racing to insert an object with the same key in a public
 `set`: the last one wins, and each can be last. -/

@@ -530,6 +530,8 @@ spawned, the last included, while it lives. -/
   | .lookupElement key position => .lookupElement (key.rename ρ) position
   | .insertNew objects => .insertNew (Term.renameList ρ objects)
   | .updateElement key updates => .updateElement (key.rename ρ) (updates.map (Term.renameEntries ρ))
+  | .updateCounter key ops single defaultObject =>
+      .updateCounter (key.rename ρ) ops single (defaultObject.map (Term.rename ρ))
   | .delete key => .delete (key.rename ρ)
   | .deleteObject object => .deleteObject (object.rename ρ)
   | .protect access heir => .protect access (heir.map (·.map ρ.heir))
@@ -1920,6 +1922,36 @@ theorem update_rename (object : Term) (updates : List (Term × Term)) :
   | tuple elements => simp only [Table.update, Term.rename_tuple, Term.renameList_eq, sets]
   | _ => simp [Table.update]
 
+private theorem replace_rename (object : Term) (pos : Int) (value : Term) :
+    Table.update [(.integer pos, value.rename ρ)] (object.rename ρ) =
+      (Table.update [(.integer pos, value)] object).rename ρ := by
+  simpa only [Term.renameEntries_cons, Term.rename_integer, Term.renameEntries_nil] using
+    update_rename ρ object [(.integer pos, value)]
+
+private theorem counters_rename (single : Bool) (ops : List (Nat × Int × Option (Int × Int))) (object : Term) :
+    Table.counters single ops (object.rename ρ) =
+      (Table.counters single ops object).map fun (reply, changed) => (reply.rename ρ, changed.rename ρ) := by
+  induction ops generalizing single object with
+  | nil => simp [Table.counters]
+  | cons op rest ih =>
+    rcases op with ⟨pos, incr, limit⟩
+    simp only [Table.counters, element_rename]
+    split
+    · rfl
+    cases Table.element pos object with
+    | none => rfl
+    | some old =>
+      cases old with
+      | integer n =>
+        have changed := replace_rename ρ object pos (.integer (Table.increment n incr limit))
+        simp only [Term.rename_integer] at changed
+        simp only [Option.map_some, Term.rename_integer, changed]
+        split
+        · simp
+        · rw [ih, Option.map_map, Option.map_map]
+          simp [Function.comp_def]
+      | _ => simp
+
 /-- A renamed requester reads a renamed table as it reads the table. -/
 private theorem reads_table (table : Table) (requester : PID) :
     (ρ.table table).reads (ρ.name requester) = table.reads requester := by
@@ -2003,6 +2035,27 @@ theorem apply_table (table : Table) (requester : PID) (op : EtsOp) :
           split
           · simp only [Option.map_some, Term.rename_atom, update_rename, put_rename]
           · rfl
+    · rfl
+  | updateCounter key ops single defaultObject =>
+    simp only [Table.apply, writes_table, Renaming.etsOp]
+    simp only [Renaming.table, Kernel.find?_eq,
+      List.find?_map, Function.comp_def, keyed_rename]
+    split
+    · cases table.type
+      case bag | duplicateBag => rfl
+      have write (object : Term) :
+          ((Table.counters single ops (object.rename ρ)).map fun (reply, changed) =>
+            (reply, some (Table.put changed (table.objects.map (Term.rename ρ))))) =
+          ((Table.counters single ops object).map fun (reply, changed) =>
+            (reply.rename ρ, some ((Table.put changed table.objects).map (Term.rename ρ)))) := by
+        simp [counters_rename, Option.map_map, Function.comp_def, put_rename]
+      cases List.find? (Table.keyed key) table.objects with
+      | some object => simpa [Option.map_map, Function.comp_def] using write object
+      | none =>
+        cases defaultObject with
+        | none => rfl
+        | some object =>
+          simp [Option.orElse, replace_rename, Option.map_map, Function.comp_def, write]
     · rfl
   | deleteObject object =>
     simp only [Table.apply, writes_table, Renaming.etsOp]
