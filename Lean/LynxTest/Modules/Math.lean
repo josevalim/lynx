@@ -9,11 +9,11 @@ open Lynx
 
 theorem floor_signed_zero (negative : Bool) :
     Erlang.math.«floor/1» (.float ⟨negative, 0, 0⟩) = .ok (.float ⟨negative, 0, 0⟩) := by
-  simp [Erlang.math.floor_float, Term.FiniteFloat.toRat, Term.FiniteFloat.magnitude, Rat.floor]
+  simp [Erlang.math.«floor/1_float», Term.FiniteFloat.toRat, Term.FiniteFloat.magnitude, Rat.floor]
 
 theorem ceil_signed_zero (negative : Bool) :
     Erlang.math.«ceil/1» (.float ⟨negative, 0, 0⟩) = .ok (.float ⟨negative, 0, 0⟩) := by
-  simp [Erlang.math.ceil_float, Term.FiniteFloat.toRat, Term.FiniteFloat.magnitude, Rat.ceil]
+  simp [Erlang.math.«ceil/1_float», Term.FiniteFloat.toRat, Term.FiniteFloat.magnitude, Rat.ceil]
 
 theorem floor_unit_interval (value : Term.FiniteFloat)
     (lower : (0 : Rat) ≤ value.toRat) (upper : value.toRat < 1) :
@@ -28,7 +28,7 @@ theorem floor_unit_interval (value : Term.FiniteFloat)
     have valueZero : value.toRat = 0 := by simpa [zero] using exact
     have fields := (Term.FiniteFloat.toRat_eq_zero value).mp valueZero
     omega
-  · simp [Erlang.math.floor_float, large, rounded]
+  · simp [Erlang.math.«floor/1_float», large, rounded]
 
 theorem ceil_negative_unit_interval (value : Term.FiniteFloat)
     (lower : (-1 : Rat) < value.toRat) (upper : value.toRat ≤ 0) :
@@ -43,7 +43,7 @@ theorem ceil_negative_unit_interval (value : Term.FiniteFloat)
     have valueZero : value.toRat = 0 := by simpa [zero] using exact
     have fields := (Term.FiniteFloat.toRat_eq_zero value).mp valueZero
     omega
-  · simp [Erlang.math.ceil_float, large, rounded]
+  · simp [Erlang.math.«ceil/1_float», large, rounded]
 
 theorem large_values_are_fixed_and_integral (value : Term.FiniteFloat)
     (large : 1075 ≤ value.exponent.val) :
@@ -51,7 +51,7 @@ theorem large_values_are_fixed_and_integral (value : Term.FiniteFloat)
     Erlang.math.«ceil/1» (.float value) = .ok (.float value) ∧
     (value.toRat.floor : Rat) = value.toRat ∧ (value.toRat.ceil : Rat) = value.toRat := by
   obtain ⟨n, exact⟩ := Term.FiniteFloat.toRat_integral_of_exponent value large
-  simp [Erlang.math.floor_large value large, Erlang.math.ceil_large value large, exact]
+  simp [Erlang.math.«floor/1_large» value large, Erlang.math.«ceil/1_large» value large, exact]
 
 /-- `2 ^ 1024`, a power of two beyond binary64, written out because `cbv`
 unfolds `^` one step at a time. -/
@@ -183,34 +183,28 @@ theorem sqrt_extremes :
     (Erlang.math.«sqrt/1» (.integer beyond) matches .error (.error (.atom "badarith"))) := by
   decide +kernel
 
-/-- The root of a square is exact, through the public lemmas rather than evaluation. -/
-theorem sqrt_square (value root : Term.FiniteFloat) (h : value.sqrt = some root)
-    (other : Term.FiniteFloat) (nonneg : 0 ≤ other.toRat)
-    (square : value.toRat = other.toRat * other.toRat) :
-    Erlang.math.«sqrt/1» (.float value) = .ok (.float root) ∧ root.toRat = other.toRat := by
-  refine ⟨by simp [Erlang.math.sqrt_float, h], Term.FiniteFloat.sqrt_exact h other nonneg square⟩
-
 /-- Roots through the public lemmas rather than evaluation: values below zero
 raise `badarith`, but not negative zero, whose root is itself; other roots
-keep the sign of the value and are zero only for zero; and a root lies within
-a relative `2 ^ -53` of the square root, which rules out `1.0` for `2.0`. -/
+keep the sign of the value and are zero only for zero; a root lies within a
+relative `2 ^ -53` of the square root, which rules out `1.0` for `2.0`; and the
+integer `4` converts to `4.0`, whose root is exactly `2.0`. -/
 theorem sqrt_lemmas (negative : Bool) (value root : Term.FiniteFloat) :
     (value.toRat < 0 → Erlang.math.«sqrt/1» (.float value) = .error (.error (.atom "badarith"))) ∧
     Erlang.math.«sqrt/1» (.float ⟨negative, 0, 0⟩) = .ok (.float ⟨negative, 0, 0⟩) ∧
-    (value.sqrt = some root → value.toRat ≠ 0 → root.negative = value.negative ∧ root.toRat ≠ 0) ∧
-    Erlang.math.«sqrt/1» (.float ⟨false, 1024, 0⟩) ≠ .ok (.float ⟨false, 1023, 0⟩) := by
-  refine ⟨fun below => ?_, ?_, fun h nonzero => ?_, fun rooted => ?_⟩
-  · rw [Erlang.math.sqrt_float, (Term.FiniteFloat.sqrt_eq_none value).mpr below]
-  · rw [Erlang.math.sqrt_float, Term.FiniteFloat.sqrt_zero]
-  · obtain ⟨sign, zero⟩ := Term.FiniteFloat.sqrt_sign h
+    (Erlang.math.«sqrt/1» (.float value) = .ok (.float root) → value.toRat ≠ 0 →
+      root.negative = value.negative ∧ root.toRat ≠ 0) ∧
+    Erlang.math.«sqrt/1» (.float ⟨false, 1024, 0⟩) ≠ .ok (.float ⟨false, 1023, 0⟩) ∧
+    (∃ r, Erlang.math.«sqrt/1» (.integer 4) = .ok (.float r) ∧
+      r.toRat = (⟨false, 1024, 0⟩ : Term.FiniteFloat).toRat) := by
+  refine ⟨(Erlang.math.«sqrt/1_float_error_iff» value).mpr, Erlang.math.«sqrt/1_float_zero» negative,
+    fun h nonzero => ?_, fun rooted => ?_, ?_⟩
+  · obtain ⟨sign, zero⟩ := Erlang.math.«sqrt/1_float_sign» h
     exact ⟨sign, fun rootZero => nonzero (zero.mp rootZero)⟩
-  · rw [Erlang.math.sqrt_float] at rooted
-    cases h : (⟨false, 1024, 0⟩ : Term.FiniteFloat).sqrt with
-    | none => simp [h] at rooted
-    | some r =>
-      simp only [h, Except.ok.injEq, Term.float.injEq] at rooted
-      subst rooted
-      exact absurd (Term.FiniteFloat.sqrt_bounds h).1 (by decide +kernel)
+  · exact absurd (Erlang.math.«sqrt/1_float_bounds» rooted).1 (by decide +kernel)
+  · have four : Erlang.erlang.«float/1» (.integer 4) = .ok (.float ⟨false, 1025, 0⟩) := by rfl
+    obtain ⟨r, h⟩ := (Erlang.math.«sqrt/1_float_ok_iff» ⟨false, 1025, 0⟩).mpr (by decide +kernel)
+    refine ⟨r, by simp only [Erlang.math.«sqrt/1_integer», four, h], ?_⟩
+    exact Erlang.math.«sqrt/1_float_exact» h _ (by decide +kernel) (by decide +kernel)
 
 end LynxTest.Modules.Math
 

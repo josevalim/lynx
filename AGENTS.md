@@ -115,20 +115,16 @@ equivariance lemma, on its marked variant when it has one: `f.equivariant`, or
 
 ### Lemmas
 
-Add a public lemma only for what a proof cannot get by unfolding: an equation
-on structured inputs (`«length/1_list»`), what a result reveals about the
-inputs (`«length/1_eq_ok»`), or a law that relates operations
-(`Term.mapLookup_mapPut`). Before adding one, check that no existing lemma
-states it.
+State public lemmas on the Erlang functions proofs call, so that proofs never
+unfold them, and on the `Lynx.Term` definitions translated code and those lemmas
+mention: an equation on structured inputs (`«length/1_list»`), what a result
+reveals about the inputs (`«length/1_eq_ok»`), or a law that relates operations
+(`«+/2_integer_float»`, `Term.mapLookup_mapPut`). Before adding one, check that
+no existing lemma states it.
 
-- Define built-ins through the runtime helpers that already carry lemmas, such
-  as `Term.mapLookup`, `Term.properList?` and `Term.pairList?`, so that
-  unfolding them reaches those lemmas. Do not add lemmas that restate a
-  definition in terms of such a helper, and redefine the built-in instead.
-- State a fact once, at the most general definition it holds for. An inversion
-  about a decoder, such as `Term.properList?_eq_some`, covers every built-in
-  that decodes through it. A fact about lists that does not depend on terms
-  belongs to `List`, or follows from a core lemma.
+- State a fact once, at the most general definition it holds for. A fact about
+  lists that does not depend on terms belongs to `List`, or follows from a core
+  lemma.
 - Prove facts about a recursive definition with `fun_induction`, so that its
   fallback arm is a single case. Do not list every `Term` constructor.
 - Mark `@[simp]` only equations whose right side is simpler than their left,
