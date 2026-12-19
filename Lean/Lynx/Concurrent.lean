@@ -1131,6 +1131,28 @@ in a `duplicate_bag`, after every object. -/
   | .tuple elements => .tuple ⟨Kernel.foldl change elements.toList updates⟩
   | object => object
 
+/-- The counter after an increment, resetting it only past the threshold
+in the direction of the increment (up for zero, too). -/
+@[expose] def increment (old incr : Int) : Option (Int × Int) → Int
+  | none => old + incr
+  | some (threshold, reset) =>
+      let value := old + incr
+      if (if incr < 0 then value < threshold else value > threshold) then reset else value
+
+/-- Apply the operations of `do_update_counter` to one object. Each sees
+the preceding changes, but only a successful run writes the final object. -/
+@[expose] def counters (single : Bool) : List (Nat × Int × Option (Int × Int)) → Term → Option (Term × Term)
+  | [], object => some (.nil, object)
+  | (position, incr, limit) :: rest, object =>
+      if position < 2 then none else
+      match element position object with
+      | some (.integer old) =>
+          let value := Term.integer (increment old incr limit)
+          let changed := update [(.integer position, value)] object
+          if single then some (value, changed)
+          else (counters false rest changed).map fun (values, final) => (.cons value values, final)
+      | _ => none
+
 /-- Whether a process reads a table (`DB_READ` in `db_get_table`): its owner
 does, and so does any other unless the table is private. -/
 @[expose] def reads (table : Table) (requester : PID) : Bool :=
@@ -1178,6 +1200,16 @@ if any, which deleting the table or changing its access does not. -/
             if Kernel.all updates (fun change => within (size object) change.1) then some (.atom "true", some (put (update updates object) table.objects))
             else none
         | _, _, _ => none
+      else none
+  | .updateCounter key ops single defaultObject =>
+      if table.writes requester then
+        match table.type with
+        | .set =>
+            let found := Kernel.find? (keyed key) table.objects
+            let initial := found.orElse fun _ => defaultObject.map (update [(.integer 1, key)])
+            (initial.bind (counters single ops)).map fun (reply, object) =>
+              (reply, some (put object table.objects))
+        | _ => none
       else none
   | .delete key =>
       if table.writes requester then some (.atom "true", some (Kernel.filter (!keyed key ·) table.objects))

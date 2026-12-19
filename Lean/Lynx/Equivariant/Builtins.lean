@@ -13,6 +13,10 @@ proven only through their marked variants (`Lynx.Term.Marked`). -/
 
 namespace Lynx.Equivariance.Builtins
 
+/-- Parsed ETS counter operations contain only positions and integers. -/
+@[reducible] public instance instRenamesCounterOps : Lynx.Concurrent.Equivariant.Renames (List (Nat × Int × Option (Int × Int))) :=
+  ⟨fun _ ops => ops⟩
+
 -- Helpers built-ins call, and `cancel_timer/2`, which its marked variant calls
 -- once it finds that the reply is not the time a timer had left.
 lynx_internal_equivariant_lemmas
@@ -23,7 +27,7 @@ lynx_internal_equivariant_lemmas
   Lynx.Atomics.operate
   Lynx.Ets.options Lynx.Ets.objectList Lynx.Ets.objects Lynx.Ets.answer Lynx.Ets.member Lynx.Ets.position
   Lynx.Ets.element Lynx.Ets.update Lynx.Ets.updateList Lynx.Ets.updates Lynx.Ets.setoptList
-  Lynx.Ets.setopts
+  Lynx.Ets.setopts Lynx.Ets.counter Lynx.Ets.counterList Lynx.Ets.counters Lynx.Ets.updateCounter
 
 end Lynx.Equivariance.Builtins
 

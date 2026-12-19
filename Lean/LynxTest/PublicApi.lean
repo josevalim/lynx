@@ -410,6 +410,7 @@ private def expectedDeclarations : Array String := #[
   "Lynx.Concurrent.Table.transfer",
   "Lynx.Concurrent.Trace",
   "Lynx.Dispatcher.Equivariant",
+  "Lynx.Equivariance.Builtins.instRenamesCounterOps",
   "Lynx.Equivariance.Builtins.instRenamesSplitOptions",
   "Lynx.Request.defers",
   "Lynx.Request.isPersistentAwait",
@@ -647,7 +648,7 @@ other declarations: events and what they carry, what proofs take
 (`Allowed`), traces and outcomes (`Trace`, `Ends`), and the proof APIs. -/
 private def kernelNamespace : String := "Lynx.Concurrent.Kernel."
 
-private def expectedKernelCount : Nat := 672
+private def expectedKernelCount : Nat := 674
 
 private def sorted (items : List String) : Array String :=
   (items.mergeSort (fun left right => left < right)).toArray

@@ -147,6 +147,44 @@ def updates : Term → Option (List (Term × Term))
   | .tuple elements => updateList (.cons (.tuple elements) .nil)
   | other => updateList other
 
+/-- One counter operation, with an optional threshold and reset value. -/
+def counter : Term → Option (Nat × Int × Option (Int × Int))
+  | .tuple ⟨[pos, .integer increment]⟩ =>
+      (position pos).map fun index => (index, increment, none)
+  | .tuple ⟨[pos, .integer increment, .integer threshold, .integer reset]⟩ =>
+      (position pos).map fun index => (index, increment, some (threshold, reset))
+  | _ => none
+
+/-- A proper list of counter operations. -/
+def counterList : Term → Option (List (Nat × Int × Option (Int × Int)))
+  | .nil => some []
+  | .cons operation rest =>
+      match counter operation, counterList rest with
+      | some (index, incr, none), some rest => some ((index, incr, none) :: rest)
+      | some (index, incr, some pair), some rest => some ((index, incr, some pair) :: rest)
+      | _, _ => none
+  | _ => none
+
+/-- An integer increments the element after the key. An integer or a single
+tuple asks for one result, a list for a list of results (`do_update_counter`). -/
+def counters : Term → Option (List (Nat × Int × Option (Int × Int)) × Bool)
+  | .integer increment => some ([(2, increment, none)], true)
+  | .tuple elements =>
+      match counterList (.cons (.tuple elements) .nil) with
+      | some ops => some (ops, true)
+      | none => none
+  | other =>
+      match counterList other with
+      | some ops => some (ops, false)
+      | none => none
+
+/-- Apply every operation in one table step, or none on failure. -/
+def updateCounter (tab key operations : Term) (default : Option Term) : Result :=
+  match tab, counters operations with
+  | .reference reference, some (ops, single) =>
+      .request (.ets reference (.updateCounter key ops single default)) answer
+  | _, _ => .error (.error (.atom "badarg"))
+
 end Lynx.Ets
 
 namespace Erlang.ets
@@ -218,6 +256,20 @@ def «update_element/3» (_ : Dispatcher) (tab key updates : Term) : Result :=
       match Lynx.Ets.updates updates with
       | some updates => .request (.ets reference (.updateElement key (some updates))) answer
       | none => .request (.ets reference (.updateElement key none)) answer
+  | _ => .error (.error (.atom "badarg"))
+
+/-- Increment counters of an existing object in a `set`, in order, returning
+the new value or the list of successive values. -/
+def «update_counter/3» (_ : Dispatcher) (tab key operations : Term) : Result :=
+  updateCounter tab key operations none
+
+/-- As `update_counter/3`, starting from the default tuple with its key
+replaced when the table has no object with the key. -/
+def «update_counter/4» (_ : Dispatcher) (tab key operations default : Term) : Result :=
+  match default with
+  | .tuple elements =>
+      if 0 < elements.size then updateCounter tab key operations (some default)
+      else .error (.error (.atom "badarg"))
   | _ => .error (.error (.atom "badarg"))
 
 /-- Delete the objects with a key, returning `true`. -/
