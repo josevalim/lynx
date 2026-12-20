@@ -178,6 +178,7 @@ private def showRequest (processId : PID) (reply : Option Term) : Request → St
         | .updateElement key _ => s!"updates elements of {showTerm key} in {table}"
         | .updateCounter key _ _ => s!"updates counters of {showTerm key} in {table}"
         | .delete key => s!"deletes {showTerm key} from {table}"
+        | .replaceRow expected proposal => s!"replaces {showTerm expected} with {showTerm proposal} in {table}"
         | .deleteObject object => s!"deletes {showTerm object} from {table}"
         | .protect access heir =>
             let access := match access with

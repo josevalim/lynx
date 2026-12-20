@@ -1211,6 +1211,16 @@ not. -/
               (Term.list values, some (put (.tuple ⟨elements⟩) table.objects))
         | _, _, _ => none
       else none
+  | .replaceRow expected proposal =>
+      if table.writes requester then
+        match table.type with
+        | .set =>
+            if Kernel.any table.objects (fun row => Term.equalExact (Term.fuel expected row) expected row) then
+              some (.integer 1, some (put proposal table.objects))
+            else some (.integer 0, none)
+        | .bag => none
+        | .duplicateBag => some (.atom "unsupported_selection", none)
+      else none
   | .delete key =>
       if table.writes requester then some (.atom "true", some (Kernel.filter (!keyed key ·) table.objects))
       else none

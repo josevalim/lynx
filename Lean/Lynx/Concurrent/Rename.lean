@@ -532,6 +532,7 @@ spawned, the last included, while it lives. -/
   | .updateElement key updates => .updateElement (key.rename ρ) (updates.map (Term.renameEntries ρ))
   | .updateCounter key counters default => .updateCounter (key.rename ρ) counters (default.map (Term.rename ρ))
   | .delete key => .delete (key.rename ρ)
+  | .replaceRow expected proposal => .replaceRow (expected.rename ρ) (proposal.rename ρ)
   | .deleteObject object => .deleteObject (object.rename ρ)
   | .protect access heir => .protect access (heir.map (·.map ρ.heir))
   | .drop => .drop
@@ -2067,6 +2068,17 @@ theorem apply_table (table : Table) (requester : PID) (op : EtsOp) :
             simp only [Option.map_some, Option.map_none, Term.rename_tuple, Term.renameList_eq]
             exact put_count_rename ρ table.objects counters elements.toList
           all_goals rfl
+    · rfl
+  | replaceRow expected proposal =>
+    simp only [Table.apply, Renaming.etsOp, writes_table]
+    simp only [Renaming.table]
+    split
+    · cases table.type
+      case bag | duplicateBag => rfl
+      simp only [Kernel.any_eq, List.any_map, Function.comp_def, Term.fuel_rename, Term.equalExact_rename]
+      split
+      · simp only [Option.map_some, Term.rename_integer, put_rename]
+      · rfl
     · rfl
   | deleteObject object =>
     simp only [Table.apply, writes_table, Renaming.etsOp]
