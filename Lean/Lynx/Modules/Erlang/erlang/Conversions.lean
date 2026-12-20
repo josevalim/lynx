@@ -64,6 +64,13 @@ public def «list_to_bitstring/1» (value : Term) : Except Exception Term :=
     | none => .error (.error (.atom "badarg"))
   | _ => .error (.error (.atom "badarg"))
 
+/-- `iolist_to_binary/1` on a list: a binary tail is valid, but a binary
+argument raises badarg. -/
+public def «list_to_binary/1» (value : Term) : Except Exception Term :=
+  match value with
+  | .nil | .cons _ _ => «iolist_to_binary/1» value
+  | _ => .error (.error (.atom "badarg"))
+
 /-- An OTP digit: `0-9`, then upper-case letters. -/
 def _root_.Lynx.Conversions.radixDigit (digit : Nat) : UInt8 :=
   UInt8.ofNat (if digit < 10 then 48 + digit else 55 + digit)
@@ -1136,6 +1143,14 @@ public theorem iolist_to_binary_binary (bytes : ByteArray) :
     «iolist_to_binary/1» (.bitstring bytes 0 (Term.Bitstring.valid_aligned bytes)) =
       .ok (.bitstring bytes 0 (Term.Bitstring.valid_aligned bytes)) := by
   simp [«iolist_to_binary/1», iodataBytes]
+
+public theorem list_to_binary_nil :
+    «list_to_binary/1» .nil = .ok (.bitstring ⟨#[]⟩ 0 (Term.Bitstring.valid_aligned _)) :=
+  iolist_to_binary_nil
+
+/-- On a non-empty list, `list_to_binary/1` is `iolist_to_binary/1`. -/
+public theorem list_to_binary_cons (head tail : Term) :
+    «list_to_binary/1» (.cons head tail) = «iolist_to_binary/1» (.cons head tail) := rfl
 
 /-- Nesting two valid iodata values preserves their concatenated byte sequence. -/
 public theorem iolist_to_binary_join (left right : Term) (a b : ByteArray)

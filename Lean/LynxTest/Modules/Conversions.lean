@@ -293,12 +293,12 @@ theorem convert_time_unit_platform :
       .error (Exception.exhaustedBy "the native and perf_counter time units are not modeled") := by
   refine ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-/-! `list_to_integer/1`, `binary_to_integer/1`, `integer_to_binary/2`, `iolist_size/1` and
-`list_to_bitstring/1`, checked against Erlang/OTP 29.1.2 on a 64-bit system, except
-for two OTP bugs where the cases expect `badarg`: OTP accepts a sign at the start of each
-17-byte segment of a long number (erlang/otp#11946, fixed by erlang/otp#12225), and
-`list_to_integer/1` reads the low byte of each small integer, so `[305]` reads as `1`
-(erlang/otp#12340). -/
+/-! `list_to_integer/1`, `binary_to_integer/1`, `integer_to_binary/2`, `iolist_size/1`,
+`list_to_bitstring/1` and `list_to_binary/1`, checked against Erlang/OTP 29.1.2 on a
+64-bit system, except for two OTP bugs where the cases expect `badarg`: OTP accepts a
+sign at the start of each 17-byte segment of a long number (erlang/otp#11946, fixed by
+erlang/otp#12225), and `list_to_integer/1` reads the low byte of each small integer, so
+`[305]` reads as `1` (erlang/otp#12340). -/
 
 private meta def codes (values : List Int) (tail : Term) : Term :=
   values.foldr (fun value rest => .cons (.integer value) rest) tail
@@ -448,6 +448,22 @@ private meta def bitstringListCases : List (Term × String) := [
   ((.cons (.atom "a") .nil), "badarg")]
 #guard bitstringListCases.all fun (input, expected) =>
   erlang (Erlang.erlang.«list_to_bitstring/1» input) == expected
+
+-- Unlike `iolist_to_binary/1`, a binary is a valid tail but not a valid argument.
+private meta def listBinaryCases : List (Term × String) := [
+  (.nil, "<<>>"),
+  ((codes [65] (.cons (codes [66] .nil) (.cons (bits [67] 0) .nil))), "<<65,66,67>>"),
+  ((codes [65] (bits [66] 0)), "<<65,66>>"),
+  ((.cons (bits [65] 0) .nil), "<<65>>"),
+  ((codes [1180591620717411303424] .nil), "badarg"),
+  ((codes [1] (bits [128] 1)), "badarg"),
+  ((bits [65] 0), "badarg"),
+  ((bits [] 0), "badarg"),
+  ((bits [32] 3), "badarg"),
+  ((.atom "a"), "badarg"),
+  ((.integer (65)), "badarg")]
+#guard listBinaryCases.all fun (input, expected) =>
+  erlang (Erlang.erlang.«list_to_binary/1» input) == expected
 
 /-- Decimal text produced by `integer_to_binary/1` reads back as the same integer. -/
 theorem integer_binary_round_trip (n : Int) :

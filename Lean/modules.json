@@ -124,6 +124,7 @@
   "list_to_integer/2": {"pure": true},
   "list_to_integer/1": {"pure": true},
   "list_to_bitstring/1": {"pure": true},
+  "list_to_binary/1": {"pure": true},
   "link/1": {"pure": false},
   "length/1": {"pure": true},
   "is_tuple/1": {"pure": true},
