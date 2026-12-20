@@ -112,9 +112,11 @@ private def recordReason (thread : UInt64) (reason : String)
   else (thread, reasons.push reason) :: threads.filter (·.1 != thread)
 
 -- The value comes from the IO action, so compiled code keeps its effect, and it
--- is never extracted or inlined, so every evaluation records again.
-@[never_extract, noinline]
-private unsafe def exhaustedByImpl (reason : String) : Exception :=
+-- is never extracted or inlined, so every evaluation records again. It is not
+-- private, as modules that import it only see `never_extract` on public
+-- declarations, and would otherwise evaluate calls with a constant reason once.
+@[never_extract, noinline, no_expose]
+unsafe def exhaustedByImpl (reason : String) : Exception :=
   unsafeBaseIO do
     let thread ← IO.getTID
     exhaustionReasons.modify (recordReason thread reason)

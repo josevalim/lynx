@@ -3,9 +3,11 @@ module
 import Lynx
 import Lynx.Runner.Elab
 import Lynx.Modules.Erlang.erlang
+import Lynx.Modules.Erlang.ets
 meta import LynxTest.ProofAudit
 -- The search runs the runtime in the interpreter, which needs its compiled code.
 meta import Lynx.Modules.Erlang.erlang
+meta import Lynx.Modules.Erlang.ets
 meta import Lynx.Servers.Counterexample
 
 /-! Counterexample search for concurrent checks. -/
@@ -211,6 +213,24 @@ example : Concurrent.Kernel.check (hello ·.outcome) 32
     (.start {} (.get fun _ => Result.ofExcept (Except.cutoff "Kernel.inspect/1"))) = true := by
   lynx_counterexample
   cbv
+
+-- Compiled modules record a reason given as a constant each time a call
+-- reaches it, not only the first time, which a module that imports
+-- `exhaustedBy` would evaluate once if it extracted the call.
+private unsafe def reasonsOfNamedTable (_ : Nat) : IO Nat := do
+  let options ← Exception.forgetReasons (Term.cons (.atom "named_table") .nil)
+  return (← Exception.reasonsAfter (Erlang.ets.«new/2» dispatcher (.atom "t") options)).size
+
+/-- Reasons recorded by reaching a cutoff given as a constant. -/
+private unsafe def reasonsOfCutoff (n : Nat) : IO Nat := do
+  let n ← Exception.forgetReasons n
+  return (← Exception.reasonsAfter ((Except.cutoff "Kernel.inspect/1" : Except Exception Nat), n)).size
+
+/-- info: ([1, 1, 1], [1, 1, 1]) -/
+#guard_msgs in
+#eval show IO (List Nat × List Nat) from do
+  return (← [1, 2, 3].mapM fun n => unsafe reasonsOfNamedTable n,
+    ← [1, 2, 3].mapM fun n => unsafe reasonsOfCutoff n)
 
 end LynxTest.Counterexample
 

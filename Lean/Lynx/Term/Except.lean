@@ -59,13 +59,17 @@ def isExhausted : Except Exception α → Bool
   | .error .exhausted => true
   | _ => false
 
-private def cutoffImpl (function : String) : Except Exception α :=
+/-- How compiled code reaches a cutoff: it records the reason each time, so it
+is never extracted, and not private, as importing modules only see
+`never_extract` on public declarations. -/
+@[never_extract, noinline]
+def cutoffImpl (function : String) : Except Exception α :=
   .error (Exception.exhaustedBy s!"cut off {function}")
 
 /-- A translation cutoff of `function` does not return. Compiled code records
 reaching it for reports, and then does not return either, as proofs that
 evaluate compiled code (`lynx_concurrent_native`) rely on. -/
-@[implemented_by cutoffImpl]
+@[never_extract, implemented_by cutoffImpl]
 def cutoff (_function : String) : Except Exception α := .error .exhausted
 
 @[simp] theorem cutoff_eq (function : String) :
