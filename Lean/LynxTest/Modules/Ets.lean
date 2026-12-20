@@ -40,6 +40,10 @@ private def object (key value : Term) : Term := .tuple #[key, value]
 private def a : Term := .atom "a"
 private def b : Term := .atom "b"
 
+/-- Replace one exact object with a constant, as in the ETS compare-and-swap idiom. -/
+private def replacement (old next : Term) : Term :=
+  Term.list [.tuple #[old, .nil, Term.list [object (.atom "const") next]]]
+
 /-- Options with the atom `me` as heir naming the process reading them. -/
 private def withSelf (me : Term) : Term → Term
   | .cons (.tuple #[key, .atom "me", data]) rest => .cons (.tuple #[key, me, data]) (withSelf me rest)
@@ -62,7 +66,7 @@ one receives three messages and sends them, each transfer of a table as
 `transfer`, one creates a table with options, inserts `{a, 1}`, sets other
 options, gives it to a process, if any, and sends it, and one adds an
 increment to the counter of `a` and sends the increment and what it got
-back. -/
+back, and one attempts to replace an object and sends the tagged count or error. -/
 private def functions : Term.FunTable := [
   { module := "test", name := "reads", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
@@ -109,6 +113,13 @@ private def functions : Term.FunTable := [
         let dropped ← attempt (ets.«delete/1» dispatcher table)
         «send/2» dispatcher root (.tuple #[found, member, element, defaulted, inserted, insertedNew, updated,
           deletedObject, deleted, after, dropped])
+      | _ => .error .exhausted },
+  { module := "test", name := "replaces", arity := 0, entry := .effectful fun dispatcher captures _ =>
+      match captures.toList with
+      | [table, root, tag, spec] => do
+        let replaced ← Result.handle (ets.«select_replace/2» dispatcher table spec)
+          fun exception => .ok (.tuple #[.atom "error", exception.reason])
+        «send/2» dispatcher root (object tag replaced)
       | _ => .error .exhausted },
   { module := "test", name := "increments", arity := 0, entry := .effectful fun dispatcher captures _ =>
       match captures.toList with
@@ -519,6 +530,86 @@ theorem update_counter_operations :
           insertedEmpty, malformedDefault, present, bagged]))) = true := by
   decide_check
 
+/-- An exact replacement can change the arity but not the key. A stale object,
+a missing key and a numerically equal float do not match. A different key
+raises even when there is no matching object. A bag rejects the operation. -/
+theorem select_replace_objects :
+    Concurrent.Kernel.check (only (list [
+        .integer 0, .integer 0, badarg, badarg, badarg, badarg, list [object a (.integer 1)],
+        .integer 1, .integer 0, list [.tuple #[a, b, .integer 2]], list [object b one],
+        badarg, list [object a (.integer 1)], badarg]) ·.outcome) 64
+      (.start {} (do
+        let table ← ets.«new/2» dispatcher (.atom "t") .nil
+        let old := object a (.integer 1)
+        let next := Term.tuple #[a, b, .integer 2]
+        let spec := replacement old next
+        let _ ← ets.«insert/2» dispatcher table (list [old, object b one])
+        let missing ← ets.«select_replace/2» dispatcher table
+          (replacement (object (.atom "z") a) (object (.atom "z") b))
+        let float ← ets.«select_replace/2» dispatcher table (replacement (object a one) next)
+        let key ← attempt (ets.«select_replace/2» dispatcher table (replacement old (object b a)))
+        let absent ← attempt (ets.«select_replace/2» dispatcher table (replacement (object (.atom "z") a) old))
+        let empty ← attempt (ets.«select_replace/2» dispatcher table (list [.tuple #[old, .nil, .nil]]))
+        let malformed ← attempt (ets.«select_replace/2» dispatcher table (replacement old .nil))
+        let before ← ets.«lookup/2» dispatcher table a
+        let count ← ets.«select_replace/2» dispatcher table spec
+        let stale ← ets.«select_replace/2» dispatcher table spec
+        let after ← ets.«lookup/2» dispatcher table a
+        let other ← ets.«lookup/2» dispatcher table b
+        let bag ← ets.«new/2» dispatcher (.atom "t") (list [.atom "bag"])
+        let _ ← ets.«insert/2» dispatcher bag old
+        let denied ← attempt (ets.«select_replace/2» dispatcher bag spec)
+        let unchanged ← ets.«lookup/2» dispatcher bag a
+        let _ ← ets.«delete/1» dispatcher table
+        let gone ← attempt (ets.«select_replace/2» dispatcher table spec)
+        pure (list [missing, float, key, absent, empty, malformed, before, count, stale, after,
+          other, denied, unchanged, gone]))) = true := by
+  decide_check
+
+private def guarded (key data expiry next : Term) : Term :=
+  let var := Term.atom "$1"
+  let guard := Term.tuple #[.atom "=:=", var, object (.atom "const") data]
+  list [.tuple #[.tuple #[key, var, expiry], list [guard], list [object (.atom "const") next]]]
+
+/-- A map in a constant guard compares exactly, including its size, unlike a
+map in a match head. The literal fields of the head must match as well. -/
+theorem select_replace_guard :
+    Concurrent.Kernel.check (only (list [
+        .integer 0, .integer 0, .integer 0, .integer 1, .integer 0, .integer 1,
+        list [object (.bitstring ⟨#[97]⟩ 0 (Term.Bitstring.valid_aligned _)) b],
+        list [object (object a b) a]]) ·.outcome) 64
+      (.start {} (do
+        let table ← ets.«new/2» dispatcher (.atom "t") .nil
+        let key := Term.bitstring ⟨#[97]⟩ 0 (Term.Bitstring.valid_aligned _)
+        let data := Term.map [(a, .integer 1), (b, .atom "$1")]
+        let next := object key b
+        let spec := guarded key data (.integer 9) next
+        let _ ← ets.«insert/2» dispatcher table (list [
+          .tuple #[key, data, .integer 9], object (object a b) b])
+        let subset ← ets.«select_replace/2» dispatcher table (guarded key (.map [(a, .integer 1)]) (.integer 9) next)
+        let float ← ets.«select_replace/2» dispatcher table
+          (guarded key (.map [(a, one), (b, .atom "$1")]) (.integer 9) next)
+        let expiry ← ets.«select_replace/2» dispatcher table (guarded key data (.integer 8) next)
+        let count ← ets.«select_replace/2» dispatcher table spec
+        let stale ← ets.«select_replace/2» dispatcher table spec
+        let pair ← ets.«select_replace/2» dispatcher table (replacement (object (object a b) b) (object (object a b) a))
+        let first ← ets.«lookup/2» dispatcher table key
+        let second ← ets.«lookup/2» dispatcher table (object a b)
+        pure (list [subset, float, expiry, count, stale, pair, first, second]))) = true := by
+  decide_check
+
+/-- Matching an unbound key is not a single-key operation. -/
+theorem select_replace_unbound_key_exhausts :
+    Concurrent.Kernel.check (fun config => match config.outcome with
+        | .error .exhausted => true
+        | _ => false) 64
+      (.start {} (do
+        let table ← ets.«new/2» dispatcher (.atom "t") .nil
+        let var := Term.atom "$1"
+        ets.«select_replace/2» dispatcher table
+          (list [.tuple #[object var a, .nil, list [.tuple #[object var b]]]]))) = true := by
+  decide_check
+
 /-! ### Processes -/
 
 private def protection (access : String) : Term := .tuple #[.atom "protection", .atom access]
@@ -662,6 +753,40 @@ private def receiveTagged (tag : Term) : Result :=
       | _ => none) fun
     | some reply => .ok reply
     | none => .ok .nil
+
+/-- Both writers expect the same object. The winner alone replaces it.
+A third writer has the current object but no write access. -/
+private def replacementsRace : Result := do
+  let root ← «self/0» dispatcher
+  let table ← ets.«new/2» dispatcher (.atom "t") (list [.atom "public"])
+  let old := object a (.integer 0)
+  let _ ← ets.«insert/2» dispatcher table old
+  let _ ← «spawn/1» dispatcher (child "replaces" #[table, root, a, replacement old (object a a)])
+  let _ ← «spawn/1» dispatcher (child "replaces" #[table, root, b, replacement old (object a b)])
+  let first ← receiveTagged a
+  let second ← receiveTagged b
+  let current := object a (if first.identical (.integer 1) then a else b)
+  let _ ← ets.«setopts/2» dispatcher table (protection "protected")
+  let _ ← «spawn/1» dispatcher (child "replaces" #[table, root, a, replacement current old])
+  let denied ← receiveTagged a
+  let final ← ets.«lookup/2» dispatcher table a
+  pure (list [first, second, denied, final])
+
+private def firstWins : Term := list [.integer 1, .integer 0, badarg, list [object a a]]
+private def secondWins : Term := list [.integer 0, .integer 1, badarg, list [object a b]]
+
+theorem replacements_race :
+    Concurrent.Kernel.check (oneOf [firstWins, secondWins] ·.outcome) 64
+      (.start {} replacementsRace) = true := by
+  decide_check
+
+theorem first_replaces : Lynx.reachable replacementsRace (.ok firstWins) :=
+  Lynx.reachable_of_schedule replacementsRace (exactly firstWins) (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
+
+theorem second_replaces : Lynx.reachable replacementsRace (.ok secondWins) :=
+  Lynx.reachable_of_schedule replacementsRace (exactly secondWins) (fun _ _ => 0)
+    (by lynx_concurrent_reaches (budget := 100000)) fun _ => eq_of_exactly
 
 /-- Two processes racing to increment the same counter in a public `set`, by
 `1` and by `10`: each update is atomic, so the one that goes second gets the

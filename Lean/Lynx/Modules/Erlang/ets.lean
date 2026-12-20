@@ -188,6 +188,76 @@ def counterReply (listed : Bool) (reply : Term) : Result :=
   | false, .cons (.cons value _) _ => .ok value
   | _, _ => .error (.error (.atom "badarg"))
 
+mutual
+/-- A literal in a match head. Maps match supersets and a dollar-prefixed
+atom may be a match variable (db_is_variable). -/
+def literal : Term → Bool
+  | .atom name => name != "_" && name.toUTF8.data[0]? != some 36
+  | .map _ => false
+  | .tuple ⟨fields⟩ => literals fields
+  | .cons head tail => literal head && literal tail
+  | _ => true
+
+/-- Every term in the fields is a literal. -/
+def literals : List Term → Bool
+  | [] => true
+  | field :: rest => literal field && literals rest
+end
+
+/-- Exact equality for comparing keys and recognizing the field variable. -/
+def exact (key next : Term) : Bool :=
+  Term.equalExact (Term.fuel key next) key next
+
+/-- Bind exactly one non-key field with the guard '$1' =:= {const, Value}.
+Its value is data, even when it contains maps or match variables. -/
+def bindField (value : Term) : List Term → Option (List Term)
+  | [] => none
+  | field :: rest =>
+      if exact field (.atom "$1") then
+        if literals rest then some (value :: rest) else none
+      else if literal field then
+        match bindField value rest with
+        | some tail => some (field :: tail)
+        | none => none
+      else none
+
+/-- The expected object of a fully bound head with a literal key. -/
+def expected (key : Term) (fields : List Term) : Term → Option Term
+  | .nil => if literals fields then some (.tuple ⟨key :: fields⟩) else none
+  | .cons (.tuple ⟨[.atom "=:=", .atom "$1", .tuple ⟨[.atom "const", value]⟩]⟩) .nil =>
+      match bindField value fields with
+      | some bound => some (.tuple ⟨key :: bound⟩)
+      | none => none
+  | _ => none
+
+/-- A duplicate bag admits multiple matches, unlike a set. -/
+def replaceReply (reply : Term) : Result :=
+  match reply with
+  | .cons (.atom "unsupported_selection") _ =>
+      .error (Exception.exhaustedBy "ETS select_replace on a duplicate bag is not modeled")
+  | _ => answer reply
+
+/-- An exact match on a set compares and replaces the row in one operation.
+The new tuple can have a different arity, but must preserve the key. -/
+def replace (tab head guards proposal : Term) : Result :=
+  match tab, head, proposal with
+  | .reference reference, .tuple ⟨key :: fields⟩, .tuple ⟨next :: _⟩ =>
+    if literal key then
+      if exact key next then
+        match expected key fields guards with
+        | some old => .request (.ets reference (.replaceRow old proposal)) replaceReply
+        | none => .error (Exception.exhaustedBy "This ETS select_replace head or guard is not modeled")
+      else .error (.error (.atom "badarg"))
+    else .error (Exception.exhaustedBy "This ETS select_replace key is not modeled")
+  | _, _, _ => .error (.error (.atom "badarg"))
+
+/-- Only a single constant replacement, not a match-spec expression. -/
+def replacement (tab head guards body : Term) : Result :=
+  match body with
+  | .cons (.tuple ⟨[.atom "const", proposal]⟩) .nil => replace tab head guards proposal
+  | .nil => .error (.error (.atom "badarg"))
+  | _ => .error (Exception.exhaustedBy "This ETS select_replace body is not modeled")
+
 end Lynx.Ets
 
 namespace Erlang.ets
@@ -283,6 +353,16 @@ def «update_counter/4» (_ : Dispatcher) (tab key updates default : Term) : Res
   | .reference reference, some (counters, listed), .tuple ⟨_ :: rest⟩ =>
       .request (.ets reference (.updateCounter key counters (some (.tuple ⟨key :: rest⟩)))) (counterReply listed)
   | _, _, _ => .error (.error (.atom "badarg"))
+
+/-- Replace a fully bound object of a set if it still matches, keeping its
+key and returning the number replaced (ets_select_replace_2). -/
+def «select_replace/2» (_ : Dispatcher) (tab spec : Term) : Result :=
+  match tab, spec with
+  | .reference _, .cons (.tuple ⟨[head, guards, body]⟩) .nil => replacement tab head guards body
+  | .reference _, .cons _ .nil => .error (.error (.atom "badarg"))
+  | .reference _, .cons _ _ | .reference _, .nil =>
+    .error (Exception.exhaustedBy "ETS select_replace expects one modeled clause")
+  | _, _ => .error (.error (.atom "badarg"))
 
 /-- Delete the objects with a key, returning `true`. -/
 def «delete/2» (_ : Dispatcher) (tab key : Term) : Result :=

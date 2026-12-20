@@ -13,6 +13,44 @@ proven only through their marked variants (`Lynx.Term.Marked`). -/
 
 namespace Lynx.Equivariance.Builtins
 
+open Lynx Lynx.Concurrent.Kernel
+
+mutual
+public theorem _root_.Lynx.Ets.literal.equivariant (ρ : Renaming) :
+    ∀ t : Term, Ets.literal (t.rename ρ) = Ets.literal t
+  | .tuple ⟨fields⟩ => by
+      simp only [Term.rename_tuple, Ets.literal]
+      exact Ets.literals.equivariant ρ fields
+  | .cons head tail => by
+      simp only [Term.rename_cons, Ets.literal, Ets.literal.equivariant ρ head, Ets.literal.equivariant ρ tail]
+  | .integer _ | .float _ | .atom _ | .reference _ | .function .. | .pid _ | .map _ | .nil | .bitstring .. => rfl
+
+public theorem _root_.Lynx.Ets.literals.equivariant (ρ : Renaming) :
+    ∀ fields : List Term, Ets.literals (Term.renameList ρ fields) = Ets.literals fields
+  | [] => rfl
+  | field :: rest => by
+      simp only [Term.renameList_cons, Ets.literals, Ets.literal.equivariant ρ field, Ets.literals.equivariant ρ rest]
+end
+
+public theorem _root_.Lynx.Ets.exact.equivariant (ρ : Renaming) (key next : Term) :
+    Ets.exact (key.rename ρ) (next.rename ρ) = Ets.exact key next := by
+  simp only [Ets.exact, Term.fuel_rename, Term.equalExact_rename]
+
+public theorem _root_.Lynx.Ets.bindField.equivariant (ρ : Renaming) (value : Term) :
+    ∀ fields : List Term, Ets.bindField (value.rename ρ) (Term.renameList ρ fields) =
+      (Ets.bindField value fields).map (Term.renameList ρ)
+  | [] => rfl
+  | field :: rest => by
+    have variable_eq : Ets.exact (field.rename ρ) (.atom "$1") = Ets.exact field (.atom "$1") :=
+      Ets.exact.equivariant ρ field (.atom "$1")
+    simp only [Term.renameList_cons, Ets.bindField, variable_eq, Ets.literals.equivariant,
+      Ets.literal.equivariant, Ets.bindField.equivariant ρ value rest]
+    split
+    · split <;> rfl
+    · split
+      · cases Ets.bindField value rest <;> rfl
+      · rfl
+
 -- Helpers built-ins call, and `cancel_timer/2`, which its marked variant calls
 -- once it finds that the reply is not the time a timer had left.
 lynx_internal_equivariant_lemmas
@@ -24,6 +62,7 @@ lynx_internal_equivariant_lemmas
   Lynx.Ets.options Lynx.Ets.objectList Lynx.Ets.objects Lynx.Ets.answer Lynx.Ets.member Lynx.Ets.position
   Lynx.Ets.element Lynx.Ets.update Lynx.Ets.updateList Lynx.Ets.updates Lynx.Ets.setoptList
   Lynx.Ets.setopts Lynx.Ets.counter Lynx.Ets.counterList Lynx.Ets.counters Lynx.Ets.counterReply
+  Lynx.Ets.expected Lynx.Ets.replaceReply Lynx.Ets.replace Lynx.Ets.replacement
 
 end Lynx.Equivariance.Builtins
 
