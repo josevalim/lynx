@@ -532,12 +532,16 @@ theorem update_counter_operations :
 
 /-- An exact replacement can change the arity but not the key. A stale object,
 a missing key and a numerically equal float do not match. A different key
-raises even when there is no matching object. A bag rejects the operation. -/
+raises even when there is no matching object. A bag rejects the operation. A
+duplicate bag replaces each exact copy in place, and keeps a numerically equal
+one. -/
 theorem select_replace_objects :
     Concurrent.Kernel.check (only (list [
         .integer 0, .integer 0, badarg, badarg, badarg, badarg, list [object a (.integer 1)],
         .integer 1, .integer 0, list [.tuple #[a, b, .integer 2]], list [object b one],
-        badarg, list [object a (.integer 1)], badarg]) ·.outcome) 64
+        badarg, list [object a (.integer 1)], .integer 2,
+        list [.tuple #[a, b, .integer 2], object a one, .tuple #[a, b, .integer 2], object a (.integer 2)],
+        badarg]) ·.outcome) 64
       (.start {} (do
         let table ← ets.«new/2» dispatcher (.atom "t") .nil
         let old := object a (.integer 1)
@@ -560,10 +564,14 @@ theorem select_replace_objects :
         let _ ← ets.«insert/2» dispatcher bag old
         let denied ← attempt (ets.«select_replace/2» dispatcher bag spec)
         let unchanged ← ets.«lookup/2» dispatcher bag a
+        let duplicates ← ets.«new/2» dispatcher (.atom "t") (list [.atom "duplicate_bag"])
+        let _ ← ets.«insert/2» dispatcher duplicates (list [old, object a one, old, object a (.integer 2)])
+        let copies ← ets.«select_replace/2» dispatcher duplicates spec
+        let replaced ← ets.«lookup/2» dispatcher duplicates a
         let _ ← ets.«delete/1» dispatcher table
         let gone ← attempt (ets.«select_replace/2» dispatcher table spec)
         pure (list [missing, float, key, absent, empty, malformed, before, count, stale, after,
-          other, denied, unchanged, gone]))) = true := by
+          other, denied, unchanged, copies, replaced, gone]))) = true := by
   decide_check
 
 private def guarded (key data expiry next : Term) : Term :=
@@ -598,16 +606,21 @@ theorem select_replace_guard :
         pure (list [subset, float, expiry, count, stale, pair, first, second]))) = true := by
   decide_check
 
-/-- Matching an unbound key is not a single-key operation. -/
-theorem select_replace_unbound_key_exhausts :
+/-- A key holding a match variable, an atom starting with `'$'` or a map
+exhausts, whatever the rest of the match specification. -/
+theorem select_replace_dollar_keys :
     Concurrent.Kernel.check (fun config => match config.outcome with
         | .error .exhausted => true
         | _ => false) 64
       (.start {} (do
         let table ← ets.«new/2» dispatcher (.atom "t") .nil
-        let var := Term.atom "$1"
-        ets.«select_replace/2» dispatcher table
-          (list [.tuple #[object var a, .nil, list [.tuple #[object var b]]]]))) = true := by
+        let same (key : Term) := replacement (object key a) (object key b)
+        let keys := [.atom "$1", .atom "$_", object a (.map []), .atom "$foo"]
+        let exhausted := keys.all fun key =>
+          match ets.«select_replace/2» dispatcher table (same key) with
+          | .error .exhausted => true
+          | _ => false
+        if exhausted then ets.«select_replace/2» dispatcher table (same (.atom "$foo")) else pure a)) = true := by
   decide_check
 
 /-! ### Processes -/

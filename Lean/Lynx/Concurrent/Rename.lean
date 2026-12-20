@@ -1947,6 +1947,17 @@ theorem count_rename (counters : List (Nat × Int × Option (Int × Int))) : ∀
         · rfl
       all_goals rfl
 
+/-- Replacing a renamed expected object in renamed objects with a renamed
+proposal renames the objects it writes. -/
+theorem replace_rename (expected proposal : Term) : ∀ objects : List Term,
+    Table.replace (expected.rename ρ) (proposal.rename ρ) (objects.map (Term.rename ρ)) =
+      ((Table.replace expected proposal objects).1, (Table.replace expected proposal objects).2.map (Term.rename ρ))
+  | [] => rfl
+  | stored :: rest => by
+    simp only [List.map_cons, Table.replace, replace_rename expected proposal rest, Term.fuel_rename,
+      Term.equalExact_rename]
+    split <;> rfl
+
 /-- Updating counters of renamed elements, in a renamed table, renames the
 reply and the objects it writes. -/
 theorem put_count_rename (objects : List Term) (counters : List (Nat × Int × Option (Int × Int)))
@@ -2074,11 +2085,10 @@ theorem apply_table (table : Table) (requester : PID) (op : EtsOp) :
     simp only [Renaming.table]
     split
     · cases table.type
-      case bag | duplicateBag => rfl
-      simp only [Kernel.any_eq, List.any_map, Function.comp_def, Term.fuel_rename, Term.equalExact_rename]
-      split
-      · simp only [Option.map_some, Term.rename_integer, put_rename]
-      · rfl
+      case bag => rfl
+      all_goals
+        simp only [replace_rename]
+        rfl
     · rfl
   | deleteObject object =>
     simp only [Table.apply, writes_table, Renaming.etsOp]

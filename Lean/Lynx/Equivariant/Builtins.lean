@@ -62,7 +62,7 @@ lynx_internal_equivariant_lemmas
   Lynx.Ets.options Lynx.Ets.objectList Lynx.Ets.objects Lynx.Ets.answer Lynx.Ets.member Lynx.Ets.position
   Lynx.Ets.element Lynx.Ets.update Lynx.Ets.updateList Lynx.Ets.updates Lynx.Ets.setoptList
   Lynx.Ets.setopts Lynx.Ets.counter Lynx.Ets.counterList Lynx.Ets.counters Lynx.Ets.counterReply
-  Lynx.Ets.expected Lynx.Ets.replaceReply Lynx.Ets.replace Lynx.Ets.replacement
+  Lynx.Ets.expected Lynx.Ets.replace Lynx.Ets.replacement
 
 end Lynx.Equivariance.Builtins
 

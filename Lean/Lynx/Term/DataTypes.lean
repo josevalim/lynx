@@ -303,7 +303,10 @@ inductive EtsOp where
   object or one that holds no integer raise `badarg` and change nothing, the
   default included. In a `bag` or `duplicate_bag`, it raises `badarg`. -/
   | updateCounter (key : Term) (counters : List (Nat × Int × Option (Int × Int))) (default : Option Term)
-  /-- Compare an entire set row with an exact expected object, replacing it on match. -/
+  /-- Replace each object exactly equal to an expected object, which has the
+  key of the proposal, with the proposal, in place, replying the number of
+  objects replaced: at most one in a `set`, and each copy in a `duplicate_bag`.
+  In a `bag`, it raises `badarg`. -/
   | replaceRow (expected proposal : Term)
   /-- Delete the objects with a key, replying `true`. -/
   | delete (key : Term)

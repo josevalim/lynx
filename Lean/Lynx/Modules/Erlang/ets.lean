@@ -97,8 +97,8 @@ def objects : Term → Option (List Term)
 
 /-- The reply of an operation on a table: `badarg` when the reference names no
 table, the table's access does not let the requester read or write it as the
-operation does, or the operation updates elements of a `bag`, a
-`duplicate_bag` or ones OTP rejects. -/
+operation does, the operation updates elements of a `bag`, a `duplicate_bag`
+or ones OTP rejects, or it replaces objects of a `bag`. -/
 def answer (reply : Term) : Result :=
   match reply with
   | .cons reply _ => .ok reply
@@ -230,33 +230,37 @@ def expected (key : Term) (fields : List Term) : Term → Option Term
       | none => none
   | _ => none
 
-/-- A duplicate bag admits multiple matches, unlike a set. -/
-def replaceReply (reply : Term) : Result :=
-  match reply with
-  | .cons (.atom "unsupported_selection") _ =>
-      .error (Exception.exhaustedBy "ETS select_replace on a duplicate bag is not modeled")
-  | _ => answer reply
-
-/-- An exact match on a set compares and replaces the row in one operation.
-The new tuple can have a different arity, but must preserve the key. -/
+/-- A clause `{Head, Guards, [{const, New}]}` of `select_replace` as a
+compare-and-swap: replace each object exactly equal to the one the head
+`{Key, ...}` and its guards expect with `New`, in place. `New` must be a tuple
+with the head's key (`db_match_keeps_key`), or it raises `badarg`. The key is
+bound, so OTP only walks the bucket of that key, under one lock and without
+trapping, which makes the replacement atomic, every copy in a `duplicate_bag`
+included. -/
 def replace (tab head guards proposal : Term) : Result :=
   match tab, head, proposal with
   | .reference reference, .tuple ⟨key :: fields⟩, .tuple ⟨next :: _⟩ =>
     if literal key then
       if exact key next then
         match expected key fields guards with
-        | some old => .request (.ets reference (.replaceRow old proposal)) replaceReply
-        | none => .error (Exception.exhaustedBy "This ETS select_replace head or guard is not modeled")
+        | some old => .request (.ets reference (.replaceRow old proposal)) answer
+        | none =>
+          match guards with
+          | .nil | .cons (.tuple ⟨[.atom "=:=", .atom "$1", .tuple ⟨[.atom "const", _]⟩]⟩) .nil =>
+            .error (Exception.exhaustedBy "ets:select_replace/2 is only modeled as a compare-and-swap, whose expected object is compared exactly and therefore cannot contain maps, '_' or atoms starting with '$', except for one field '$1' given by the guard [{'=:=', '$1', {const, Value}}]")
+          | _ => .error (Exception.exhaustedBy shape)
       else .error (.error (.atom "badarg"))
-    else .error (Exception.exhaustedBy "This ETS select_replace key is not modeled")
+    else .error (Exception.exhaustedBy "ets:select_replace/2 is only modeled as a compare-and-swap, whose key is compared exactly and therefore cannot contain maps, '_' or atoms starting with '$'")
   | _, _, _ => .error (.error (.atom "badarg"))
+where
+  shape : String := "ets:select_replace/2 is only modeled as a compare-and-swap, with the match specification [{Old, [], [{const, New}]}] or [{Old, [{'=:=', '$1', {const, Value}}], [{const, New}]}]"
 
-/-- Only a single constant replacement, not a match-spec expression. -/
+/-- A body `[{const, New}]`, returned as is, of a clause of `select_replace`. -/
 def replacement (tab head guards body : Term) : Result :=
   match body with
   | .cons (.tuple ⟨[.atom "const", proposal]⟩) .nil => replace tab head guards proposal
   | .nil => .error (.error (.atom "badarg"))
-  | _ => .error (Exception.exhaustedBy "This ETS select_replace body is not modeled")
+  | _ => .error (Exception.exhaustedBy replace.shape)
 
 end Lynx.Ets
 
@@ -354,14 +358,18 @@ def «update_counter/4» (_ : Dispatcher) (tab key updates default : Term) : Res
       .request (.ets reference (.updateCounter key counters (some (.tuple ⟨key :: rest⟩)))) (counterReply listed)
   | _, _, _ => .error (.error (.atom "badarg"))
 
-/-- Replace a fully bound object of a set if it still matches, keeping its
-key and returning the number replaced (ets_select_replace_2). -/
+/-- Replace each object exactly equal to `Old` with `New`, in place, given
+as the match specification `[{Old, [], [{const, New}]}]`, or
+`[{Old, [{'=:=', '$1', {const, Value}}], [{const, New}]}]` with `Value` in place
+of the field `'$1'` of `Old`, returning the number of objects replaced, in one
+step: at most one in a `set`, and each copy in a `duplicate_bag`
+(`ets_select_replace_2`). `Old` and `New` must be tuples with exactly equal
+keys, or the call raises `badarg`, as does a `bag`. -/
 def «select_replace/2» (_ : Dispatcher) (tab spec : Term) : Result :=
   match tab, spec with
   | .reference _, .cons (.tuple ⟨[head, guards, body]⟩) .nil => replacement tab head guards body
   | .reference _, .cons _ .nil => .error (.error (.atom "badarg"))
-  | .reference _, .cons _ _ | .reference _, .nil =>
-    .error (Exception.exhaustedBy "ETS select_replace expects one modeled clause")
+  | .reference _, .cons _ _ | .reference _, .nil => .error (Exception.exhaustedBy replace.shape)
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Delete the objects with a key, returning `true`. -/

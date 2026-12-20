@@ -1154,6 +1154,16 @@ when a position is the key's or beyond the elements, or holds no integer. -/
           else none
       | _ => none
 
+/-- Replace each object exactly equal to an expected one with a proposal, in
+place (`select_replace_on_match_res`): the number of objects replaced and the
+objects. -/
+@[expose] def replace (expected proposal : Term) : List Term → Nat × List Term
+  | [] => (0, [])
+  | stored :: rest =>
+      let (count, rest) := replace expected proposal rest
+      if Term.equalExact (Term.fuel expected stored) expected stored then (count + 1, proposal :: rest)
+      else (count, stored :: rest)
+
 /-- Whether a process reads a table (`DB_READ` in `db_get_table`): its owner
 does, and so does any other unless the table is private. -/
 @[expose] def reads (table : Table) (requester : PID) : Bool :=
@@ -1171,10 +1181,10 @@ does, and so does any other when the table is public. -/
 /-- Do an operation (`erl_db.c`): `none` when the table's access does not let
 the requester read or write it as the operation does, which `db_get_table`
 checks first, or the operation reads a position beyond an object, updates
-elements or counters OTP rejects, or changes the access of a table the
-requester does not own, which raises `badarg`, and otherwise the reply and the
-objects it writes, if any, which deleting the table or changing its access does
-not. -/
+elements or counters OTP rejects, replaces objects in a `bag`, or changes the
+access of a table the requester does not own, which raises `badarg`, and
+otherwise the reply and the objects it writes, if any, which deleting the table
+or changing its access does not. -/
 @[expose] def apply (table : Table) (requester : PID) : EtsOp → Option (Term × Option (List Term))
   | .lookup key =>
       if table.reads requester then some (Term.list (Kernel.filter (keyed key) table.objects), none) else none
@@ -1214,12 +1224,10 @@ not. -/
   | .replaceRow expected proposal =>
       if table.writes requester then
         match table.type with
-        | .set =>
-            if Kernel.any table.objects (fun row => Term.equalExact (Term.fuel expected row) expected row) then
-              some (.integer 1, some (put proposal table.objects))
-            else some (.integer 0, none)
         | .bag => none
-        | .duplicateBag => some (.atom "unsupported_selection", none)
+        | _ =>
+            let (count, objects) := replace expected proposal table.objects
+            some (.integer count, some objects)
       else none
   | .delete key =>
       if table.writes requester then some (.atom "true", some (Kernel.filter (!keyed key ·) table.objects))
