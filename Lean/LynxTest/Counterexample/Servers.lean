@@ -259,5 +259,45 @@ example : ∀ depth : Nat, ∀ turns : Term, ∀ instances : Nat,
       (Lynx.apply «busy:server/2» [] depth turns (.integer instances)) := by
   lynx_counterexample
 
+/-- The counter of `countdown`, keeping its history, whose invariant rejects
+any history with an event. -/
+private def eventless : GenServer.Callbacks :=
+  { countdown (.integer 0) with
+    invariant := some fun _ history => pure (match history with
+      | .nil => Term.true
+      | _ => .atom "false") }
+
+-- A counterexample shows what the invariant of a server that keeps its
+-- history rejected: the state, the history, and the events of the callback.
+/--
+error: Found a schedule where the program exits with {lynx_invariant, false}:
+  1. <0> reads whether <0> is alive: true
+  2. <0> spawns <0.1>
+  3. <0.1> sends {ack, #Ref<0.1>, {ok, <0.1>}} to <0>
+  4. <0> takes {ack, #Ref<0.1>, {ok, <0.1>}} from <0.1> into its mailbox
+  5. <0> receives {ack, #Ref<0.1>, {ok, <0.1>}}
+  6. <0> demonitors and flushes #Ref<0.2>, which was active
+  7. <0> spawns <0.2>
+  8. <0.2> monitors <0.1>, getting #Ref<0.2.1>
+  9. <0.2> sends {'$gen_call', {<0.2>, #Ref<0.2.1>}, count} to <0.1>
+  10. <0.1> is monitored by <0.2> with #Ref<0.2.1>
+  11. <0.1> takes {'$gen_call', {<0.2>, #Ref<0.2.1>}, count} from <0.2> into its mailbox
+  12. <0.1> receives {'$gen_call', {<0.2>, #Ref<0.2.1>}, count}
+  13. <0.1> exits with {lynx_invariant, false}
+  14. <0.1>, which ended, signals its links, watchers or requesters, or gives a table to its heir or deletes it
+  15. <0> handles exit signal {lynx_invariant, false} from linked <0.1>
+  16. <0.1>, which ended, signals its links, watchers or requesters, or gives a table to its heir or deletes it
+  17. <0.2> handles DOWN for #Ref<0.2.1> from <0.1> with {lynx_invariant, false}
+  18. <0.2> receives {'DOWN', #Ref<0.2.1>, process, <0.1>, {lynx_invariant, false}}
+  19. <0.2> exits with {{lynx_invariant, false}, {gen_server, call, [<0.1>, count, infinity]}}
+The invariant of <0.1> returned false after the events [{call, count, 0, {<0.2>, #Ref<0.2.1>}}], with state -1 and history [{call, count, 0, {<0.2>, #Ref<0.2.1>}}]
+-/
+#guard_msgs in
+example : Concurrent.Kernel.check (fun _ => false) 64
+    (.start {} (root dispatcher [⟨.atom "counter", .atom "counter", eventless, .nil⟩]
+      [⟨.atom "callers", caller, .nil⟩] 1 1 false false true)) = true := by
+  lynx_counterexample
+  cbv
+
 end LynxTest.Counterexample
 

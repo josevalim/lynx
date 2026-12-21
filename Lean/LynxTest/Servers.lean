@@ -432,4 +432,67 @@ theorem histories_collect :
         [⟨.atom "callers", castingClient, .nil⟩] 1 1 true false true (some tally))) = true := by
   decide_check
 
+/-- A server that keeps its history and replies to a call twice with
+`GenServer.reply/2`, `one` and then `two`. Its invariant accepts the history
+of one callback, three events, and rejects that of two. -/
+private def replyingTwice : GenServer.Callbacks :=
+  { «init/1» := some fun count => pure (ok count)
+    «handle_call/3» := some fun _ requester count => do
+      let _ ← Erlang.gen_server.«reply/2» recording requester (.atom "one")
+      let _ ← Erlang.gen_server.«reply/2» recording requester (.atom "two")
+      pure (.tuple #[.atom "noreply", count])
+    invariant := some fun _ history => pure (match history with
+      | .cons _ (.cons _ (.cons _ (.cons _ _))) => .atom "false"
+      | _ => .atom "true") }
+
+/-- The events of one call to `replyingTwice`, oldest first. -/
+private def calledTwice : Term → Bool
+  | .cons (.tuple ⟨[.atom "noreply_call", .atom "bump", _]⟩) (.cons (.tuple ⟨[.atom "reply", _, .atom "one"]⟩)
+      (.cons (.tuple ⟨[.atom "reply", _, .atom "two"]⟩) .nil)) => true
+  | _ => false
+
+/-- The number of elements of a proper list. -/
+private def elements : Term → Nat
+  | .cons _ rest => elements rest + 1
+  | _ => 0
+
+/-- Whether the run ended as the server's invariant rejected its history, with
+the server, `[1]`, publishing its state, the history of both calls, and the
+events of the last callback, oldest first, as counterexamples show them. -/
+private def rejectedCall : Concurrent.Kernel.Config Term → Bool
+  | .running state _ (some (.error (.exit (.tuple ⟨[.atom "lynx_invariant", .atom "false"]⟩)))) false =>
+    match Concurrent.Kernel.find? (·.1 == [1]) state.published with
+    | some (_, .tuple ⟨[.atom "lynx_rejected", .integer 0, history, events]⟩) =>
+      elements history == 6 && calledTwice events
+    | _ => false
+  | _ => false
+
+/-- A server whose invariant rejects the history a callback leaves ends with
+`{lynx_invariant, Value}`, publishing what it rejected: its state, the whole
+history, and the events it collected in that callback alone, its own and then
+its replies, oldest first. -/
+theorem histories_record_rejected :
+    Concurrent.Kernel.check rejectedCall 256
+      (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", replyingTwice, .integer 0⟩]
+        [⟨.atom "callers", caller, .nil⟩] 2 1 false false true)) = true := by
+  decide_check
+
+/-- Whether the server, `[1]`, published that its invariant rejected the state
+`init/1` returned, before any event. -/
+private def rejectedInit : Concurrent.Kernel.Config Term → Bool
+  | .running state _ _ false =>
+    match Concurrent.Kernel.find? (·.1 == [1]) state.published with
+    | some (_, .tuple ⟨[.atom "lynx_rejected", .integer 0, .nil, .nil]⟩) => true
+    | _ => false
+  | _ => false
+
+/-- An invariant that rejects the state `init/1` returns has the server
+publish it with an empty history and no events. -/
+theorem histories_record_rejected_init :
+    Concurrent.Kernel.check rejectedInit 64
+      (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter",
+          { casting with invariant := some fun _ _ => pure (.atom "nope") }, .integer 0⟩]
+        [⟨.atom "callers", caller, .nil⟩] 1 1 false false true)) = true := by
+  decide_check
+
 end LynxTest.Servers

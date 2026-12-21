@@ -168,8 +168,11 @@ theorem observed.equivariant {ρ : Renaming} (callbacks : Callbacks) (owner : PI
   · exact rest
 
 theorem checked.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant : callbacks.Equivariant ρ)
-    (owner : PID) (state history : Term) {next next' : Result} (rest : Rel ρ owner next next') :
-    Rel ρ owner (checked callbacks state history next) (checked callbacks (state.rename ρ) (history.rename ρ) next') := by
+    (owner : PID) (state history : Term) {next next' : Result} (rest : Rel ρ owner next next')
+    {rejected rejected' : Result → Result}
+    (rejects : ∀ {failed failed'}, Rel ρ owner failed failed' → Rel ρ owner (rejected failed) (rejected' failed')) :
+    Rel ρ owner (checked callbacks state history next rejected)
+      (checked callbacks (state.rename ρ) (history.rename ρ) next' rejected') := by
   unfold checked
   cases found : callbacks.invariant with
   | none => exact rest
@@ -183,8 +186,25 @@ theorem checked.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant
       · subst verdict; exact rest
       split <;> rename_i same
       · cases same; exact absurd rfl verdict
-      · exact rel_error (by simp [Renaming.exception])
-    | _ => exact rel_error (by simp [Renaming.exception, Term.rename_tuple, Term.renameList_cons])
+      · exact rejects (rel_error (by simp [Renaming.exception]))
+    | _ => exact rejects (rel_error (by simp [Renaming.exception, Term.rename_tuple, Term.renameList_cons]))
+
+/-- Replies put oldest first, renamed with them. -/
+theorem oldestFirst_rename (ρ : Renaming) (fresh collected : Term) :
+    oldestFirst (fresh.rename ρ) (collected.rename ρ) = (oldestFirst fresh collected).rename ρ := by
+  fun_induction oldestFirst fresh collected with
+  | case1 reply rest collected ih => rw [Term.rename_cons, oldestFirst, ← Term.rename_cons, ih]
+  | case2 fresh collected notCons =>
+    cases fresh <;> simp_all [oldestFirst, Term.rename_integer, Term.rename_float, Term.rename_atom,
+      Term.rename_bitstring, Term.rename_tuple, Term.rename_map, Term.rename_function, Term.rename_pid,
+      Term.rename_reference, Term.rename_nil]
+
+/-- The events a callback collected, renamed with them. -/
+theorem collectedEvents_rename (ρ : Renaming) (event : Option Term) (fresh : Term) :
+    collectedEvents (event.map (Term.rename ρ)) (fresh.rename ρ) = (collectedEvents event fresh).rename ρ := by
+  have empty : oldestFirst (fresh.rename ρ) .nil = (oldestFirst fresh .nil).rename ρ := by
+    rw [← oldestFirst_rename, Term.rename_nil]
+  cases event <;> simp only [collectedEvents, Option.map, empty, Term.rename_cons]
 
 /-- A record's history and fresh replies, renamed with it. -/
 theorem historyOf_rename (ρ : Renaming) : ∀ recorded : Option Term,
@@ -257,21 +277,30 @@ theorem holds.equivariant {ρ : Renaming} {callbacks : Callbacks} (equivariant :
         Rel ρ owner (do
             let history ← collected
             let history ← collectFresh callbacks history fresh
-            checked callbacks state history (.set { env with recorded := some (serverRecord state history .nil) } next))
+            checked callbacks state history (.set { env with recorded := some (serverRecord state history .nil) } next)
+              (.set { env with recorded := some (rejectedRecord state history (collectedEvents event fresh)) }))
           (do
             let history ← collected'
             let history ← collectFresh callbacks history (fresh.rename ρ)
             checked callbacks (state.rename ρ) history
-              (.set { ρ.envOf owner env with recorded := some (serverRecord (state.rename ρ) history .nil) } next')) :=
+              (.set { ρ.envOf owner env with recorded := some (serverRecord (state.rename ρ) history .nil) } next')
+              (.set { ρ.envOf owner env with recorded := some (rejectedRecord (state.rename ρ) history
+                (collectedEvents (event.map (Term.rename ρ)) (fresh.rename ρ))) })) :=
       fun first =>
         rel_bind first fun collected => rel_bind (collectFresh.equivariant equivariant owner collected fresh)
           fun history => checked.equivariant equivariant owner state history
             (ResultRenamed.set (ρ := ρ) (owner := owner) (related := fun value value' => value' = Renames.rename ρ value)
               { env with recorded := some (serverRecord state history .nil) } rest)
+            fun failed => by
+              have set := ResultRenamed.set (ρ := ρ) (owner := owner)
+                (related := fun value value' => value' = Renames.rename ρ value)
+                { env with recorded := some (rejectedRecord state history (collectedEvents event fresh)) } failed
+              rw [collectedEvents_rename]
+              exact set
     cases event with
     | none => exact finish (initialHistory.equivariant equivariant owner)
     | some event => exact finish (collect.equivariant equivariant owner history event)
-  · exact checked.equivariant equivariant owner state .nil (observed.equivariant (ρ := ρ) callbacks owner state rest)
+  · exact checked.equivariant equivariant owner state .nil (observed.equivariant (ρ := ρ) callbacks owner state rest) id
 
 theorem timer.equivariant (ρ : Renaming) (time message : Term) (absolute : Bool) :
     TRel ρ (timer time message absolute) (timer (time.rename ρ) (message.rename ρ) absolute) := by

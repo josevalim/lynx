@@ -87,7 +87,8 @@ with `GenServer.reply/2` since its last callback ended, most recent first. -/
 
 /-- The history and fresh replies of a server's record (`serverRecord`), or
 none before its first callback ends. In a law whose servers keep their
-histories, a server records nothing else. -/
+histories, a server records nothing else, until it ends as its invariant
+rejects a callback (`rejectedRecord`). -/
 @[expose] def historyOf : Option Term → Term × Term
   | some (.tuple ⟨[_, _, history, fresh]⟩) => (history, fresh)
   | _ => (.nil, .nil)
@@ -125,15 +126,38 @@ is `true`, and the second's otherwise. -/
 /-- Continue with `next` when the state a callback returned, and the history,
 satisfy the law's invariant of the server (`Callbacks.invariant`), and
 otherwise end the server at once with `{lynx_invariant, Value}`, where `Value`
-is what the invariant returned, without calling `terminate/2`. An invariant
-that raises ends the server with its exception. -/
-@[expose] def checked (callbacks : Callbacks) (state history : Term) (next : Result) : Result :=
+is what the invariant returned, without calling `terminate/2`. The exit goes
+through `rejected`, with which a server that keeps its history first records
+what its invariant rejected (`holds`). An invariant that raises ends the
+server with its exception. -/
+@[expose] def checked (callbacks : Callbacks) (state history : Term) (next : Result)
+    (rejected : Result → Result := id) : Result :=
   match callbacks.invariant with
   | none => next
   | some invariant => do
     match ← invariant state history with
     | .atom "true" => next
-    | value => .error (.exit (.tuple #[.atom "lynx_invariant", value]))
+    | value => rejected (.error (.exit (.tuple #[.atom "lynx_invariant", value])))
+
+/-- The replies of `fresh`, most recent first, put oldest first in front of
+`collected`. -/
+@[expose] def oldestFirst : Term → Term → Term
+  | .cons reply rest, collected => oldestFirst rest (.cons reply collected)
+  | _, collected => collected
+
+/-- The events a callback collects, oldest first: its own, if it has one, and
+then the replies of `fresh`, which holds them most recent first (`holds`). -/
+@[expose] def collectedEvents (event : Option Term) (fresh : Term) : Term :=
+  match event with
+  | some event => .cons event (oldestFirst fresh .nil)
+  | none => oldestFirst fresh .nil
+
+/-- The record a server that keeps its history ends with when its invariant
+rejects the state a callback returned and the history: `{lynx_rejected, State,
+History, Events}`, with the events the callback collected, oldest first, for
+counterexamples to show. -/
+@[expose] def rejectedRecord (state history events : Term) : Term :=
+  .tuple #[.atom "lynx_rejected", state, history, events]
 
 /-- Check the law's invariant of the state a callback returned (`checked`)
 and continue. A server that keeps its history starts it once the server's
@@ -142,7 +166,9 @@ and then the replies it sent with `GenServer.reply/2` during it (`collect`),
 and records its state and history in its environment, writing what it read,
 so that reading and recording take one step (`Concurrent.Kernel.State.read`). The
 collector and the invariant cannot change the environment in between, as
-the translator rejects those that read or change the process. Otherwise its
+the translator rejects those that read or change the process. When the
+invariant rejects them, the server records them instead with the events it
+collected (`rejectedRecord`), which it publishes as it ends. Otherwise its
 history is empty, and the state is recorded when the server `publishes`
 (`observed`). Only the server's `init/1` has no event, and the replies it
 sends are not collected, as the server has no record yet. -/
@@ -155,6 +181,8 @@ sends are not collected, as the server has no record yet. -/
         | none => initialHistory callbacks
       let history ← collectFresh callbacks history fresh
       checked callbacks state history (.set { env with recorded := some (serverRecord state history .nil) } next)
+        fun failed => .set { env with recorded := some (rejectedRecord state history (collectedEvents event fresh)) }
+          failed
   else checked callbacks state .nil (observed callbacks state next)
 
 /-- A started server: its callback module and callbacks, the process that

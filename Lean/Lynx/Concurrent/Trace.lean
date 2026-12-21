@@ -279,8 +279,12 @@ private def showFinal (config : Config Term) : String :=
             many as the call depth)"
         | _ => s!"{ending}, {", ".intercalate idle} waiting forever as their loops ran out of turns (a \
             server's loop has as many as the call depth)"
-      if state.published.isEmpty then ending else
-      let published := ", ".intercalate (state.published.map fun (processId, published) =>
+      -- What a server's invariant rejected is shown on its own (`showRejected`).
+      let read := state.published.filter fun
+        | (_, .tuple ⟨[.atom "lynx_rejected", _, _, _]⟩) => false
+        | _ => true
+      if read.isEmpty then ending else
+      let published := ", ".intercalate (read.map fun (processId, published) =>
         s!"{showPid processId} => {showTerm published}")
       s!"{ending}, with these states published last, which the law's checks read: {published}"
   | _, outcome => showOutcome outcome
@@ -293,8 +297,28 @@ private def stopped (events : List Event) : Failure Term → Bool
       events.any fun | .exit _ (.atom "exhausted") => true | _ => false
   | .unfinished => false
 
-/-- Describe a failing run, with one line per observable step, and, when it did
-not return, why the runs the search explored did not, if it knows. -/
+/-- What the invariants of a law's servers rejected in a failing run: for each
+server that keeps its history and ended with `{lynx_invariant, Value}`, the
+state, history and events it published as it ended
+(`Lynx.Servers.GenServer.rejectedRecord`). -/
+private def showRejected (events : List Event) : Failure Term → List String
+  | .rejected (.running state ..) =>
+    events.filterMap fun
+      | .exit processId (.tuple ⟨[.atom "lynx_invariant", value]⟩) =>
+        match find? (fun (published : PID × Term) => published.1 == processId) state.published with
+        | some (_, .tuple ⟨[.atom "lynx_rejected", rejected, history, collected]⟩) =>
+          let after := match collected with
+            | .nil => "as it started"
+            | _ => s!"after the events {showTerm collected}"
+          some s!"The invariant of {showPid processId} returned {showTerm value} {after}, with state \
+            {showTerm rejected} and history {showTerm history}"
+        | _ => none
+      | _ => none
+  | _ => []
+
+/-- Describe a failing run, with one line per observable step, what the
+invariants of its servers rejected, and, when it did not return, why the runs
+the search explored did not, if it knows. -/
 private def describe (depth : Nat) (found : Option (List Event × Failure Term))
     (reasons : Array String) : Option String :=
   found.map fun (events, failure) =>
@@ -306,7 +330,7 @@ private def describe (depth : Nat) (found : Option (List Event × Failure Term))
       s!"  {index + 1}. {step}"
     let because := if reasons.isEmpty || !stopped events failure then [] else
       "Runs explored did not return because:" :: reasons.toList.map (s!"  - {·}")
-    "\n".intercalate (header :: numbered ++ because)
+    "\n".intercalate (header :: numbered ++ showRejected events failure ++ because)
 
 /-- Describe the first run that `check` rejects, if any, with one line
 per observable step. -/
