@@ -53,7 +53,7 @@ private meta def judged? (goal : MVarId) : MetaM (Option Expr) := do
 private meta def stepping : List Name :=
   [``Lynx.Result.ok_bind, ``Lynx.Result.error_bind, ``Lynx.Result.get_bind, ``Lynx.Result.set_bind,
     ``Lynx.Result.send_bind, ``Lynx.Result.request_bind, ``Lynx.Result.receive_bind,
-    ``Lynx.Result.schedule_bind, ``Lynx.Result.pure_eq_ok, ``Lynx.Result.ofExcept_ok,
+    ``Lynx.Result.schedule_bind, ``Lynx.Term.recordEvent_bind, ``Lynx.Result.pure_eq_ok, ``Lynx.Result.ofExcept_ok,
     ``Lynx.Result.ofExcept_error, ``Lynx.Result.guard_eq, ``Lynx.Result.tryWith_ok,
     ``Lynx.Result.tryWith_error, ``Lynx.Result.get_eq, ``Lynx.Result.receiveWith, ``Lynx.Result.throw_eq,
     ``Lynx.ReceiveTimeout.ofTerm, ``Lynx.Except.ok_bind, ``Lynx.Except.error_bind, ``Lynx.Except.guard_eq,
@@ -307,6 +307,11 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
         some do evalTactic (← `(tactic| refine Lynx.Concurrent.Always.Returns.send ?_ ?_ ?_))
       else if computation.isAppOf `Lynx.Result.set then
         some do evalTactic (← `(tactic| refine Lynx.Concurrent.Always.Returns.set ?_ ?_))
+      else if computation.isAppOf `Lynx.Term.recordEvent then
+        -- What a server would record as it sends is settled when the dispatcher
+        -- keeps no histories or `ok` allows any state, and left otherwise.
+        some do evalTactic (← `(tactic| refine Lynx.Concurrent.Always.recordEvent_returns _ _ ?_ ?_ <;>
+          try lynx_unrecorded))
       else if computation.isAppOf `Lynx.Result.receive then
         -- A message received selects a clause, and a timeout goes on with none.
         some do evalTactic (← `(tactic| refine Lynx.Concurrent.Always.Returns.receive ?_
@@ -362,7 +367,7 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
     -- A computation it cannot step through is judged by a lemma about it:
     -- the proof's own, then those of calls and replies.
     let defaults : Array (TSyntax `term) := #[
-      ← `(Lynx.Concurrent.Always.call_returns ?_ _ _ _ ?_ ?_),
+      ← `(Lynx.Concurrent.Always.call_returns ?_ _ _ _ ?_ ?_ ?_),
       ← `(Lynx.Concurrent.Always.reply_returns _ _ _ ?_ ?_ ?_),
       ← `(Lynx.Concurrent.Always.respond_returns _ _ _ ?_ ?_)]
     let mut judged := false
@@ -422,6 +427,9 @@ private meta def tryOn (goal : MVarId) (tactic : TacticM Unit) : TacticM (Option
   let mut left := #[]
   for goal in residual do
     if let some [] ← tryOn goal (evalTactic settled) then continue
+    -- What a server would record as it sends (`lynx_unrecorded`).
+    if ((← instantiateMVars (← goal.getType)).find? (·.isConstOf ``Lynx.Dispatcher.histories)).isSome then
+      if let some [] ← tryOn goal (evalTactic (← `(tactic| lynx_unrecorded))) then continue
     let target ← instantiateMVars (← goal.getType)
     if target.isForall && (target.find? (·.isConstOf `Lynx.Concurrent.Always.Guarantee.Holds)).isSome then
       if let some goals ← tryOn goal (evalTactic normalize) then

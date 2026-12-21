@@ -886,9 +886,9 @@ public structure Dispatcher where
   /-- Whether `Module` exports `Name/Arity`, for the modules whose exports the
   program lists, or `none` for other modules. -/
   exports : String → String → Nat → Option Bool := fun _ _ _ => none
-  /-- Whether the servers of a law keep their histories, so that a server's
-  replies with `GenServer.reply/2` join its history
-  (`Lynx.Servers.GenServer.respondRecorded`). -/
+  /-- Whether the servers of a law keep their histories, so that the replies
+  a server sends with `GenServer.reply/2` and the messages it sends join its
+  history (`Lynx.Term.recordEvent`). -/
   histories : Bool := false
 
 end Lynx

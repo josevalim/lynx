@@ -194,7 +194,7 @@ private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
       | .ok unlimited => do
         fields unlimited ["server", "servers", "roles", "histories", "progress", "settles", "recurs"]
         let server := functionName (← str unlimited "server") arity
-        -- Servers that keep their histories record replies through the dispatcher.
+        -- Servers that keep their histories record what they send through the dispatcher.
         let apply := if (field unlimited "histories").isOk then mkIdent ``Lynx.applyRecording else apply
         let servers := Syntax.mkNumLit (toString (← (← field unlimited "servers").getNat?))
         let roles ← (← arr unlimited "roles").mapM fun role => do

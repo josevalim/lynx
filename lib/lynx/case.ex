@@ -564,7 +564,8 @@ defmodule Lynx.Case do
   history by specifying the `:history` option.
 
   With `history:`, each server keeps a history of its conversation: the calls
-  it answered, the casts and messages it handled, and who sent them. Server
+  it answered, the casts and messages it handled, and who sent them, as well
+  as the replies and messages it sent (see `Lynx.Collector`). Server
   properties read it as `history`, so a law can compare a server's state against
   everything the server did, without changing the server.
 

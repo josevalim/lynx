@@ -10,6 +10,18 @@ public section
 servers of a law's root record and publish only states their invariants hold
 of, when their callbacks keep them (`Lynx.Concurrent.Invariably.root_records`). -/
 
+/-- Proves what a server would record as it sends, `dispatcher.histories =
+true → ∀ state, ok self state`: that the dispatcher keeps no histories, as a
+law's does (`Dispatcher.ofTable_histories`) or a hypothesis says, or that `ok`
+allows any state. Lemmas on sends take it by default. -/
+syntax "lynx_unrecorded" : tactic
+
+macro_rules
+  | `(tactic| lynx_unrecorded) => `(tactic| first
+      | exact fun kept => nomatch (show false = true from kept)
+      | exact fun _ _ => trivial
+      | (intro kept; simp_all; done))
+
 /-! ### Servers -/
 
 namespace Lynx.Servers.GenServer
@@ -102,18 +114,63 @@ structure _root_.Lynx.Concurrent.Invariably.Server.Keeps (ok : Allowed) (self : 
   number of clients and turns accept no `:infinitely_often`. -/
   unrecurring : callbacks.recurs = [] := by rfl
 
-/-- `send/2` publishes nothing, sends only a message `ok` allows any process
-to receive, and throws nothing. -/
-theorem _root_.Lynx.Concurrent.Invariably.send_yields (dispatcher : Dispatcher) (destination message : Term) {throwing : Term → Prop}
+/-- Sending a message without recording it, as servers reply, publishes
+nothing, sends only a message `ok` allows any process to receive, and throws
+nothing. -/
+theorem _root_.Lynx.Concurrent.Invariably.sendMessage_yields (destination message : Term) {throwing : Term → Prop}
     (allowed : ∀ target, ok.receives target message) :
-    Result.Yields ok self (fun _ => True) throwing («send/2» dispatcher destination message) := by
-  unfold «send/2»
+    Result.Yields ok self (fun _ => True) throwing (Term.sendMessage destination message) := by
+  unfold Term.sendMessage
   split
   · exact .send (allowed _) (.ok trivial)
   · exact .request (fun _ states => by cases states) (fun _ _ sent => by obtain ⟨-, rfl⟩ := sent; exact allowed _)
       (fun _ _ same => by cases same) fun _ _ => .ok trivial
   · unfold Term.sendElsewhere
     split <;> exact .error fun _ found => by cases found
+
+/-- Recording an event, as a server whose law keeps its history does
+(`Lynx.Term.recordEvent`), publishes only what `ok` allows, when `ok` allows
+any state such a server records, and then what `next` publishes. -/
+theorem _root_.Lynx.Concurrent.Invariably.recordEvent_yields {returns : Term → Prop}
+    (dispatcher : Dispatcher) (event : Term) {next : Result} {throwing : Term → Prop}
+    (records : dispatcher.histories = true → ∀ state, ok self state)
+    (rest : Result.Yields ok self returns throwing next) :
+    Result.Yields ok self returns throwing (Term.recordEvent dispatcher event next) := by
+  unfold Term.recordEvent
+  split
+  · exact rest
+  · rename_i kept
+    refine .get fun env _ _ => ?_
+    split
+    · exact .set (fun _ _ => records (by simpa using kept) _) rest
+    · exact rest
+
+/-- `send/2` publishes only what `ok` allows, when `ok` allows any process to
+receive the message, and any state a server whose law keeps its history
+records (`Lynx.Term.recordEvent`), and throws nothing. A law's dispatcher keeps
+none (`Dispatcher.ofTable_histories`). -/
+theorem _root_.Lynx.Concurrent.Invariably.send_yields (dispatcher : Dispatcher) (destination message : Term) {throwing : Term → Prop}
+    (allowed : ∀ target, ok.receives target message)
+    (records : dispatcher.histories = true → ∀ state, ok self state := by lynx_unrecorded) :
+    Result.Yields ok self (fun _ => True) throwing («send/2» dispatcher destination message) := by
+  unfold «send/2»
+  split
+  · exact .send (allowed _) (Invariably.recordEvent_yields dispatcher _ records (.ok trivial))
+  · exact .request (fun _ states => by cases states) (fun _ _ sent => by obtain ⟨-, rfl⟩ := sent; exact allowed _)
+      (fun _ _ same => by cases same) fun _ _ => Invariably.recordEvent_yields dispatcher _ records (.ok trivial)
+  · unfold Term.sendElsewhere
+    split <;> exact .error fun _ found => by cases found
+
+/-- `send/2` to a pid publishes only what `ok` allows, when `ok` allows the
+process to receive the message, and any state a server whose law keeps its
+history records (`Lynx.Term.recordEvent`). -/
+theorem _root_.Lynx.Concurrent.Invariably.sendPid_publishes (dispatcher : Dispatcher) (target : PID) (message : Term)
+    (allowed : ok.receives target message)
+    (records : dispatcher.histories = true → ∀ state, ok self state := by lynx_unrecorded) :
+    Result.Publishes ok self none («send/2» dispatcher (.pid target) message) := by
+  unfold «send/2»
+  exact (Result.Yields.send (returns := fun _ => True) (throwing := fun _ => True) allowed
+    (Invariably.recordEvent_yields dispatcher _ records (.ok trivial))).publishes
 
 /-- Replying to a caller, as a server's loop and `GenServer.reply/2` do,
 publishes only what `ok` allows, and throws nothing, when `ok` allows any
@@ -125,13 +182,13 @@ theorem _root_.Lynx.Concurrent.Invariably.respond_yields (dispatcher : Dispatche
   split
   · split
     · unfold respond.respondAlias
-      exact (Invariably.send_yields _ _ _ fun _ => replies _ _ rfl _).bind fun _ _ => .ok trivial
+      exact (Invariably.sendMessage_yields _ _ fun _ => replies _ _ rfl _).bind fun _ _ => .ok trivial
     · unfold respond.respondAlias
-      exact (Invariably.send_yields _ _ _ fun _ => replies _ _ rfl _).bind fun _ _ => .ok trivial
+      exact (Invariably.sendMessage_yields _ _ fun _ => replies _ _ rfl _).bind fun _ _ => .ok trivial
     · unfold Result.tryWith
       refine Result.Yields.bind (returns := fun _ => True) (Result.Yields.handle (throwing := fun _ => True) ?_
         fun _ _ => .ok trivial) fun reply _ => ?_
-      · exact (Invariably.send_yields _ _ _ fun _ => replies _ _ rfl _).bind fun _ _ => .ok trivial
+      · exact (Invariably.sendMessage_yields _ _ fun _ => replies _ _ rfl _).bind fun _ _ => .ok trivial
       · cases reply <;> exact .ok trivial
   · exact .error fun _ found => by cases found
 
@@ -580,7 +637,8 @@ local macro_rules
 allows, when `ok` allows the process to receive the call, which names the
 caller by its pid and a tag `doCall` makes (`CallTag`). -/
 theorem _root_.Lynx.Concurrent.Invariably.doCall_publishes (dispatcher : Dispatcher) (server : PID) (label request timeout : Term)
-    (allowed : ∀ tag, CallTag tag → ok.receives server (.tuple #[label, .tuple #[.pid self, tag], request])) :
+    (allowed : ∀ tag, CallTag tag → ok.receives server (.tuple #[label, .tuple #[.pid self, tag], request]))
+    (records : dispatcher.histories = true → ∀ state, ok self state := by lynx_unrecorded) :
     Result.Publishes ok self none (doCall dispatcher server label request timeout) := by
   unfold doCall
   refine .get fun env pid _ => ?_
@@ -588,7 +646,8 @@ theorem _root_.Lynx.Concurrent.Invariably.doCall_publishes (dispatcher : Dispatc
       (doCall.awaitReply dispatcher server label request (.pid env.currentPid) monitor reference) := by
     intro monitor reference
     unfold doCall.awaitReply
-    refine Result.Publishes.bind' (.send (by rw [pid]; exact allowed _ trivial) .ok) fun _ => ?_
+    refine Result.Publishes.bind' (Invariably.sendPid_publishes dispatcher _ _ (by rw [pid]; exact allowed _ trivial) records)
+      fun _ => ?_
     refine .receive fun _ _ => ?_
     unfold «demonitor/2»
     quiet
@@ -596,7 +655,8 @@ theorem _root_.Lynx.Concurrent.Invariably.doCall_publishes (dispatcher : Dispatc
       (doCall.awaitReplyFor dispatcher server label request timeout (.pid env.currentPid) monitor reference) := by
     intro monitor reference
     unfold doCall.awaitReplyFor
-    refine Result.Publishes.bind' (.send (by rw [pid]; exact allowed _ trivial) .ok) fun _ => ?_
+    refine Result.Publishes.bind' (Invariably.sendPid_publishes dispatcher _ _ (by rw [pid]; exact allowed _ trivial) records)
+      fun _ => ?_
     unfold Result.receiveWith
     refine Result.Publishes.bind' ?_ fun _ => .receive fun _ _ => ?_
     · unfold ReceiveTimeout.ofTerm; quiet
@@ -621,7 +681,8 @@ receive the call, which names the caller by its pid and a tag `doCall` makes
 (`CallTag`). -/
 theorem _root_.Lynx.Concurrent.Invariably.call_publishes (dispatcher : Dispatcher) (server request timeout : Term) (arguments : List Term)
     (allowed : ∀ pid tag, doForProc server = .ok (.pid pid) → CallTag tag →
-      ok.receives pid (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request])) :
+      ok.receives pid (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request]))
+    (records : dispatcher.histories = true → ∀ state, ok self state := by lynx_unrecorded) :
     Result.Publishes ok self none
       (callCaught (genCall dispatcher server (.atom "$gen_call") request timeout) arguments) := by
   unfold callCaught
@@ -633,7 +694,7 @@ theorem _root_.Lynx.Concurrent.Invariably.call_publishes (dispatcher : Dispatche
       unfold genCall.callProcess
       split
       · rename_i pid found
-        exact Invariably.doCall_publishes _ _ _ _ _ fun tag called => allowed pid tag found called
+        exact Invariably.doCall_publishes _ _ _ _ _ (fun tag called => allowed pid tag found called) records
       · exact .error
       · exact .error
     unfold genCall
@@ -655,7 +716,8 @@ only what `ok` allows, when `ok` allows the server's pid to receive the call,
 which names the caller by its pid and a tag `doCall` makes (`CallTag`). -/
 theorem _root_.Lynx.Concurrent.Invariably.elixirCall_publishes (dispatcher : Dispatcher) (server request timeout : Term)
     (allowed : ∀ pid tag, server = .pid pid → CallTag tag →
-      ok.receives pid (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request])) :
+      ok.receives pid (.tuple #[.atom "$gen_call", .tuple #[.pid self, tag], request]))
+    (records : dispatcher.histories = true → ∀ state, ok self state := by lynx_unrecorded) :
     Result.Publishes ok self none (Elixir.GenServer.«call/3» dispatcher server request timeout) := by
   have calls : Result.Publishes ok self none
       (elixirCall dispatcher server request timeout) := by
@@ -663,7 +725,8 @@ theorem _root_.Lynx.Concurrent.Invariably.elixirCall_publishes (dispatcher : Dis
     split
     · refine (Result.Yields.tryWith (returns := fun _ => True) (throwing := fun _ => True)
         (returns' := fun _ => True) (throwing' := fun _ => True)
-        (Result.Yields.of_publishes (Invariably.doCall_publishes _ _ _ _ _ fun tag called => allowed _ tag rfl called))
+        (Result.Yields.of_publishes
+          (Invariably.doCall_publishes _ _ _ _ _ (fun tag called => allowed _ tag rfl called) records))
         (fun _ _ => ?_) fun _ _ => ?_).publishes
       · refine Result.Yields.of_publishes ?_
         quiet
@@ -682,13 +745,14 @@ theorem _root_.Lynx.Concurrent.Invariably.elixirCall_publishes (dispatcher : Dis
 publishes only what `ok` allows, when `ok` allows the server's pid, and only
 it, to receive `{'$gen_cast', Request}`. -/
 theorem _root_.Lynx.Concurrent.Invariably.cast_publishes (dispatcher : Dispatcher) (server request : Term)
-    (allowed : ∀ pid, server = .pid pid → ok.receives pid (.tuple #[.atom "$gen_cast", request])) :
+    (allowed : ∀ pid, server = .pid pid → ok.receives pid (.tuple #[.atom "$gen_cast", request]))
+    (records : dispatcher.histories = true → ∀ state, ok self state := by lynx_unrecorded) :
     Result.Publishes ok self none (cast dispatcher server request) := by
   unfold cast
   split
   all_goals first
     | exact .error
-    | exact .send (allowed _ rfl) .ok
+    | exact Result.Publishes.bind' (Invariably.sendPid_publishes dispatcher _ _ (allowed _ rfl) records) fun _ => .ok
 
 end Lynx.Servers.GenServer
 

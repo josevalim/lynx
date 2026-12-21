@@ -79,6 +79,12 @@ public theorem _root_.Lynx.Term.sendElsewhere.equivariant (ρ : Lynx.Concurrent.
       (Lynx.Term.sendElsewhere (destination.rename ρ)) := by
   lynx_injected_equivariant
 
+public theorem _root_.Lynx.Term.sendMessage.equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (owner : Lynx.PID)
+    (destination message : Lynx.Term) :
+    Lynx.Concurrent.Equivariant.Rel ρ owner (Lynx.Term.sendMessage destination message)
+      (Lynx.Term.sendMessage (destination.rename ρ) (message.rename ρ)) := by
+  lynx_injected_equivariant
+
 end Lynx.Equivariance.Builtins
 
 namespace Lynx.Equivariance.Builtins
@@ -1721,6 +1727,47 @@ private theorem sendOptions_error (ρ : Renaming) (options : List Term) :
     | error e => rw [inner] at checked; cases checked; exact ih inner
   | case5 => intro _ checked; cases checked; rfl
 
+/-- Recording an event, as a server whose law keeps its history does, renamed
+with the event. -/
+public theorem _root_.Lynx.Term.recordEvent.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
+    (event : Term) {next next' : Result} (rest : Rel ρ owner next next') :
+    Rel ρ owner (Term.recordEvent dispatcher event next) (Term.recordEvent dispatcher (event.rename ρ) next') := by
+  unfold Term.recordEvent
+  split
+  · exact rest
+  · refine rel_get fun env _ => ?_
+    simp only [Renaming.envOf]
+    cases recorded : env.recorded with
+    | none => exact rest
+    | some term =>
+      simp only [Option.map_some]
+      cases term with
+      | tuple elements =>
+        obtain ⟨elements⟩ := elements
+        simp only [Term.rename_tuple]
+        match elements with
+        | [tag, state, history, fresh] =>
+          simp only [Term.renameList_cons, Term.renameList_nil]
+          by_cases server : tag = .atom "lynx_server"
+          · subst server
+            exact ResultRenamed.set (ρ := ρ) (owner := owner)
+              (related := fun value value' => value' = Renames.rename ρ value)
+              { env with recorded := some (.tuple #[.atom "lynx_server", state, history, .cons event fresh]) } rest
+          · have renamed : tag.rename ρ ≠ .atom "lynx_server" := fun same =>
+              server ((Lynx.Concurrent.Equivariant.rename_eq_atom tag _).1 same)
+            split <;> rename_i found
+            · simp only [Option.some.injEq, Term.tuple.injEq, Array.mk.injEq, List.cons.injEq] at found
+              exact absurd found.1 server
+            · split <;> rename_i found'
+              · simp only [Option.some.injEq, Term.tuple.injEq, Array.mk.injEq, List.cons.injEq] at found'
+                exact absurd found'.1 renamed
+              · exact rest
+        | [] | [_] | [_, _] | [_, _, _] | _ :: _ :: _ :: _ :: _ :: _ =>
+          simpa [Term.renameList_cons, Term.renameList_nil] using rest
+      | _ => simpa [Term.rename_integer, Term.rename_float, Term.rename_atom, Term.rename_bitstring,
+          Term.rename_cons, Term.rename_map, Term.rename_function, Term.rename_pid, Term.rename_reference,
+          Term.rename_nil] using rest
+
 public theorem _root_.Erlang.erlang.«send/3».equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     (destination message options : Term) :
     Rel ρ owner (Erlang.erlang.«send/3» dispatcher destination message options)
@@ -1735,8 +1782,9 @@ public theorem _root_.Erlang.erlang.«send/3».equivariant (ρ : Renaming) (owne
     | error exception => exact rel_error (sendOptions_error ρ options checked).symm
     | ok _ =>
       cases destination with
-      | pid pid => exact rel_send rfl rfl (rel_ok rfl)
-      | reference alias => exact rel_request rfl fun _ => rel_ok rfl
+      | pid pid => exact rel_send rfl rfl (Term.recordEvent.equivariant ρ owner dispatcher _ (rel_ok rfl))
+      | reference alias =>
+        exact rel_request rfl fun _ => Term.recordEvent.equivariant ρ owner dispatcher _ (rel_ok rfl)
       | _ => exact Term.sendElsewhere.equivariant ρ owner _
 
 public theorem _root_.Erlang.erlang.«spawn_monitor/1».equivariant (ρ : Renaming) (owner : PID)

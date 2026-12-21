@@ -160,16 +160,21 @@ def step (table : FunTable) (inner : Option Dispatcher) (histories : Bool := fal
 through entries that dispatch further, including in spawned children, and
 nested receives, which run with `inner`, but not calls to pure entries;
 exceeding it does not return. The lemmas below describe how it calls table
-entries, and its body is exposed so closed programs can be evaluated. -/
+entries, and its body is exposed so closed programs can be evaluated. Only
+the dispatcher one level down depends on the depth (`lower`), so the kernel
+reads whether it keeps histories at any depth, such as the unknown one of a
+law. -/
 def ofTable (table : FunTable) (depth : Nat) (histories : Bool := false) : Dispatcher :=
-  match depth with
-  | 0 => step table none histories
-  | depth + 1 => step table (some (ofTable table depth histories)) histories
+  step table (lower table depth histories) histories
+where
+  /-- The dispatcher one call depth down, if any. -/
+  lower (table : FunTable) : Nat → Bool → Option Dispatcher
+    | 0, _ => none
+    | depth + 1, histories => some (step table (lower table depth histories) histories)
 
 /-- A program's dispatcher keeps histories as it was built (`Dispatcher.histories`). -/
 @[simp] theorem ofTable_histories (table : FunTable) (depth : Nat) (histories : Bool) :
-    (ofTable table depth histories).histories = histories := by
-  cases depth <;> rfl
+    (ofTable table depth histories).histories = histories := rfl
 
 /-- A pure entry runs without consuming call depth. -/
 theorem pure_pure {table : FunTable} {external : Bool} {depth arity : Nat} {module name : String} {captures arguments : Array Term}
@@ -177,7 +182,7 @@ theorem pure_pure {table : FunTable} {external : Bool} {depth arity : Nat} {modu
     (entry : find table module name arity = some (.pure body))
     (size : arguments.size = arity) :
     (ofTable table depth).pure (.function external module name arity captures) arguments = body captures arguments := by
-  cases depth <;> simp [ofTable, step, lookup, entry, size]
+  cases depth <;> simp [ofTable, ofTable.lower, step, lookup, entry, size]
 
 theorem call_pure {table : FunTable} {external : Bool} {depth arity : Nat} {module name : String} {captures arguments : Array Term}
     {body : Array Term → PureFun}
@@ -185,7 +190,7 @@ theorem call_pure {table : FunTable} {external : Bool} {depth arity : Nat} {modu
     (size : arguments.size = arity) :
     (ofTable table depth).call (.function external module name arity captures) arguments =
       Result.ofExcept (body captures arguments) := by
-  cases depth <;> simp [ofTable, step, lookup, entry, size]
+  cases depth <;> simp [ofTable, ofTable.lower, step, lookup, entry, size]
 
 /-- An entry that dispatches further consumes one level of call depth. -/
 theorem pure_apply {table : FunTable} {external : Bool} {depth arity : Nat} {module name : String} {captures arguments : Array Term}
@@ -194,7 +199,7 @@ theorem pure_apply {table : FunTable} {external : Bool} {depth arity : Nat} {mod
     (size : arguments.size = arity) :
     (ofTable table (depth + 1)).pure (.function external module name arity captures) arguments =
       body (ofTable table depth) captures arguments := by
-  simp [ofTable, step, lookup, entry, size]
+  simp [ofTable, ofTable.lower, step, lookup, entry, size]
 
 theorem call_apply {table : FunTable} {external : Bool} {depth arity : Nat} {module name : String} {captures arguments : Array Term}
     {body : Dispatcher → Array Term → PureFun}
@@ -202,7 +207,7 @@ theorem call_apply {table : FunTable} {external : Bool} {depth arity : Nat} {mod
     (size : arguments.size = arity) :
     (ofTable table (depth + 1)).call (.function external module name arity captures) arguments =
       Result.ofExcept (body (ofTable table depth) captures arguments) := by
-  simp [ofTable, step, lookup, entry, size]
+  simp [ofTable, ofTable.lower, step, lookup, entry, size]
 
 theorem call_effectful {table : FunTable} {external : Bool} {depth arity : Nat} {module name : String} {captures arguments : Array Term}
     {body : Dispatcher → Array Term → Fun}
@@ -210,7 +215,7 @@ theorem call_effectful {table : FunTable} {external : Bool} {depth arity : Nat} 
     (size : arguments.size = arity) :
     (ofTable table (depth + 1)).call (.function external module name arity captures) arguments =
       body (ofTable table depth) captures arguments := by
-  simp [ofTable, step, lookup, entry, size]
+  simp [ofTable, ofTable.lower, step, lookup, entry, size]
 
 /-- Entries that dispatch further do not return once the call depth is exhausted. -/
 theorem pure_apply_zero {table : FunTable} {external : Bool} {arity : Nat} {module name : String} {captures arguments : Array Term}
@@ -218,7 +223,7 @@ theorem pure_apply_zero {table : FunTable} {external : Bool} {arity : Nat} {modu
     (entry : find table module name arity = some (.apply body))
     (size : arguments.size = arity) :
     (ofTable table 0).pure (.function external module name arity captures) arguments = .error .exhausted := by
-  simp [ofTable, step, lookup, entry, size]
+  simp [ofTable, ofTable.lower, step, lookup, entry, size]
 
 end Lynx.Dispatcher
 

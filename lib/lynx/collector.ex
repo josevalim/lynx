@@ -37,9 +37,9 @@ defmodule Lynx.Collector do
   ## Events
 
   At the end of each callback, the server collects the callback's event, and
-  then each reply the callback sent with `GenServer.reply/2`, in the order it
-  sent them. See `t:event/0`. Later versions may add events, so a collector
-  should accept and ignore events it does not know.
+  then each reply the callback sent with `GenServer.reply/2` and each message
+  it sent, in the order it sent them. See `t:event/0`. Later versions may add
+  events, so a collector should accept and ignore events it does not know.
   """
 
   @typedoc """
@@ -56,6 +56,14 @@ defmodule Lynx.Collector do
       `c:GenServer.init/1`, and replies of other processes, are not
       collected.
 
+    * `{:send, destination, message}` — a message the server sent with
+      `send/2`, `Process.send/3` or `!`, or as a call or cast to another
+      server, which sends `{:"$gen_call", from, request}` or
+      `{:"$gen_cast", request}`, or as it stops another server with
+      `GenServer.stop/3`, to the pid or alias it was given. Messages sent in
+      `c:GenServer.init/1`, those timers deliver later, and those of other
+      processes, are not collected.
+
     * `{:cast, request, sender}` — a cast, with the pid that sent it.
 
     * `{:info, message, sender}` — a message `c:GenServer.handle_info/2`
@@ -67,11 +75,16 @@ defmodule Lynx.Collector do
       as `{:timer, {:"$gen_cast", request}}`.
 
     * `{:continue, continuation}` — a `c:GenServer.handle_continue/2`.
+
+  Replies and messages a server sends in `c:GenServer.terminate/2`, or in a
+  callback that raises, are not collected, as the server ends without
+  collecting them.
   """
   @type event ::
           {:call, request :: term(), reply :: term(), from :: GenServer.from()}
           | {:noreply_call, request :: term(), from :: GenServer.from()}
           | {:reply, from :: GenServer.from(), reply :: term()}
+          | {:send, destination :: pid() | reference(), message :: term()}
           | {:cast, request :: term(), sender :: pid()}
           | {:info, message :: term(), sender :: pid()}
           | {:timer, message :: term()}

@@ -521,4 +521,61 @@ theorem histories_skip_client_replies :
         [⟨.atom "callers", replyingClient, .nil⟩] 1 1 false false true)) = true := by
   decide_check
 
+/-- A server that answers each cast by sending `hi` to the client, `[2]`. -/
+private def greeting : GenServer.Callbacks :=
+  { casting with «handle_cast/2» := some fun _ count => do
+      let _ ← Erlang.erlang.«send/2» recording (.pid [2]) (.atom "hi")
+      pure (.tuple #[.atom "noreply", count]) }
+
+/-- A history records what a server sends in a callback, `{send, Destination,
+Message}`, after the callback's own event, while the client's own sends are
+recorded nowhere. -/
+theorem histories_record_sends :
+    Concurrent.Kernel.check (settled 1 1 (meets [.atom "counter"] [.atom "callers"] 1 true
+        [fun servers _ => .ok (.atom (if same (history [.tuple #[.atom "info", .atom "hello", .pid [2]],
+            .tuple #[.atom "send", .pid [2], .atom "hi"], .tuple #[.atom "cast", .atom "bump", .pid [2]]]) servers
+          then "true" else "false"))]))
+      128 (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", greeting, .integer 0⟩]
+        [⟨.atom "callers", castingClient, .nil⟩] 1 1 true false true)) = true := by
+  decide_check
+
+/-- A server that answers a cast `bump` by sending `hi` to the client, `[3]`,
+with `send/3`, and casting `ping` to the other server, `[2]`. -/
+private def relaying : GenServer.Callbacks :=
+  { casting with «handle_cast/2» := some fun request count => do
+      match request with
+      | .atom "bump" =>
+        let _ ← Erlang.erlang.«send/3» recording (.pid [3]) (.atom "hi") .nil
+        let _ ← Erlang.gen_server.«cast/2» recording (.pid [2]) (.atom "ping")
+        pure (.tuple #[.atom "noreply", count])
+      | _ => pure (.tuple #[.atom "noreply", count]) }
+
+/-- A client that casts `bump` to the first server, `[1]`. -/
+private def bumping : Client.Callbacks :=
+  { «init/2» := some fun servers _ => pure servers
+    «turn/1» := some fun servers => do
+      let _ ← Erlang.gen_server.«cast/2» recording (.pid [1]) (.atom "bump")
+      pure (ok servers) }
+
+/-- Whether a live server's record holds this history. -/
+private def holding (state : Concurrent.Kernel.State) (pid : PID) (events : List Term) : Bool :=
+  match (state.process pid).recorded with
+  | some (.tuple ⟨[.atom "lynx_server", _, history, _]⟩) => same (GenServer.list events) history
+  | _ => false
+
+/-- A server's history records the messages it sends with `send/3` and the
+casts it makes, in order, and the server it casts to records only the cast it
+handles. -/
+theorem histories_record_casts :
+    Concurrent.Kernel.check (fun
+        | .running state _ _ false =>
+          holding state [1] [.tuple #[.atom "send", .pid [2], .tuple #[.atom "$gen_cast", .atom "ping"]],
+              .tuple #[.atom "send", .pid [3], .atom "hi"], .tuple #[.atom "cast", .atom "bump", .pid [3]]] &&
+            holding state [2] [.tuple #[.atom "cast", .atom "ping", .pid [1]]]
+        | _ => false) 128
+      (.start {} (Lynx.Servers.root recording [⟨.atom "relay", .atom "relay", relaying, .integer 0⟩,
+          ⟨.atom "counter", .atom "counter", casting, .integer 0⟩]
+        [⟨.atom "callers", bumping, .nil⟩] 1 1 false false true)) = true := by
+  decide_check
+
 end LynxTest.Servers

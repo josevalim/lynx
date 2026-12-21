@@ -159,6 +159,51 @@ def sendElsewhere {α : Type} : Term → Result α
       "processes registered by name are not modeled")
   | _ => .error (.error (.atom "badarg"))
 
+/-- Send a message to a pid or an alias, as `send/2` does, without recording
+it (`recordEvent`), returning `message`: the messages of OTP's own protocols,
+such as a server's replies, which its history records as replies, if at all. -/
+def sendMessage (destination message : Term) : Result :=
+  match destination with
+  | .pid processId => .send processId message (.ok message)
+  | .reference alias => .request (.sendAlias alias message) .ok
+  | _ => sendElsewhere destination
+
+/-- In a law whose servers keep their histories (`Dispatcher.histories`), a
+server adds an event, such as a message it sends, to those of its current
+callback, which its history takes in once the callback ends
+(`Lynx.Servers.GenServer.holds`), and continues with `next`. Other processes,
+such as clients, record states of their own, so only a record tagged as a
+server's (`Lynx.Servers.GenServer.serverRecord`) takes it in. Atoms named
+`lynx_*` are Lynx's, so no state of theirs has this shape. -/
+@[inline] def recordEvent (dispatcher : Dispatcher) (event : Term) (next : Result) : Result :=
+  if !dispatcher.histories then next else
+  .get fun env =>
+    match env.recorded with
+    | some (.tuple ⟨[.atom "lynx_server", state, history, fresh]⟩) =>
+      .set { env with recorded := some (.tuple #[.atom "lynx_server", state, history, .cons event fresh]) } next
+    | _ => next
+
+/-- Without histories, recording an event does nothing (`recordEvent`). -/
+theorem recordEvent_of_plain {dispatcher : Dispatcher} (plain : dispatcher.histories = false)
+    (event : Term) (next : Result) : recordEvent dispatcher event next = next := by
+  simp [recordEvent, plain]
+
+/-- What follows recording an event follows what it continues with. -/
+@[simp] theorem recordEvent_bind (dispatcher : Dispatcher) (event : Term) (next : Result)
+    (rest : Term → Result) :
+    (recordEvent dispatcher event next >>= rest) = recordEvent dispatcher event (next >>= rest) := by
+  unfold recordEvent
+  split
+  · rfl
+  · simp only [Result.get_bind]
+    congr
+    funext env
+    split <;> simp only [Result.set_bind]
+
+/-- What a server sends, as its history records it: `{send, Destination, Message}`. -/
+def sentEvent (destination message : Term) : Term :=
+  .tuple #[.atom "send", destination, message]
+
 /-- Whether to flush a `DOWN` message and whether to report if the monitor was
 found. -/
 def demonitorOptions : List Term → Option (Bool × Bool)
@@ -263,23 +308,28 @@ def «self/0» (_ : Dispatcher) : Result := do
 
 /-- Send to a local PID or an alias and return the message. A nonexistent or
 terminated PID, or an inactive alias, silently discards the message. Sending is
-a scheduler boundary, even to self or a dead PID. -/
-def «send/2» (_ : Dispatcher) (destination message : Term) : Result :=
+a scheduler boundary, even to self or a dead PID. A server whose law keeps its
+history records what it sent right after it (`Lynx.Term.recordEvent`), so that
+a monitor taken right before the send is taken with it (`State.fusedSend`). -/
+def «send/2» (dispatcher : Dispatcher) (destination message : Term) : Result :=
   match destination with
-  | .pid pid => .send pid message (.ok message)
-  | .reference alias => .request (.sendAlias alias message) .ok
+  | .pid pid => .send pid message (Term.recordEvent dispatcher (Term.sentEvent destination message) (.ok message))
+  | .reference alias => .request (.sendAlias alias message) fun reply =>
+      Term.recordEvent dispatcher (Term.sentEvent destination message) (.ok reply)
   | _ => Term.sendElsewhere destination
 
 /-- Send as `send/2` does, replying `ok`, after checking the options with
 `Lynx.Term.sendOptions`. -/
-def «send/3» (_ : Dispatcher) (destination message options : Term) : Result :=
+def «send/3» (dispatcher : Dispatcher) (destination message options : Term) : Result :=
   match (Term.properList? options).map Term.sendOptions with
   | none => .error (.error (.atom "badarg"))
   | some (.error exception) => .error exception
   | some (.ok _) =>
     match destination with
-    | .pid pid => .send pid message (.ok (.atom "ok"))
-    | .reference alias => .request (.sendAlias alias message) fun _ => .ok (.atom "ok")
+    | .pid pid => .send pid message
+        (Term.recordEvent dispatcher (Term.sentEvent destination message) (.ok (.atom "ok")))
+    | .reference alias => .request (.sendAlias alias message) fun _ =>
+        Term.recordEvent dispatcher (Term.sentEvent destination message) (.ok (.atom "ok"))
     | _ => Term.sendElsewhere destination
 
 /-- Spawn a zero-arity function value linked to the caller, in the same step. -/

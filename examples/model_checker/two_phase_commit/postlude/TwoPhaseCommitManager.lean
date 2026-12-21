@@ -45,7 +45,10 @@ private theorem sendAll (d : Dispatcher) (ps : List PID) (safe : CanAnnounce n h
   induction ps generalizing h with
   | nil => exact .ok safe
   | cons p ps ih =>
-    exact .send trivial ((Guarantee.ofParts_send parts_tm).mpr ⟨rfl, safe⟩) (ih (safe.send p))
+    unfold «send_all/2»
+    simp only [List.map_cons, Erlang.erlang.«send/2», Result.send_bind, Term.recordEvent_bind, Result.ok_bind]
+    exact .send trivial ((Guarantee.ofParts_send parts_tm).mpr ⟨rfl, safe⟩)
+      (Lynx.Concurrent.Always.recordEvent_returns d _ (fun _ _ => trivial) (ih (safe.send p)))
 
 private abbrev Handles (n : Nat) (h : List Event) :=
   Returns (allowed n) (guarantee n) tm h (Server.InfoReturn (allowed n) tm (TMInvariant n))

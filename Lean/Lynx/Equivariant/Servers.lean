@@ -327,7 +327,7 @@ theorem cast.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
     Rel ρ owner (cast dispatcher server request) (cast dispatcher (server.rename ρ) (request.rename ρ)) := by
   lynx_injected_equivariant
 
-theorem reply.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher) (dispatching : dispatcher.Equivariant ρ)
+theorem reply.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher) (_ : dispatcher.Equivariant ρ)
     (starter : PID) (tag : Term) (kind : String) (value : Term) :
     Rel ρ owner (reply dispatcher starter tag kind value)
       (reply dispatcher (ρ.name starter) (tag.rename ρ) kind (value.rename ρ)) := by
@@ -414,7 +414,7 @@ theorem procStop.stopWith.equivariant (ρ : Renaming) (owner : PID) (dispatcher 
   lynx_injected_equivariant
 
 theorem respond.respondAlias.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
-    (dispatching : dispatcher.Equivariant ρ) (alias : List Nat) (tag reply : Term) :
+    (_ : dispatcher.Equivariant ρ) (alias : List Nat) (tag reply : Term) :
     Rel ρ owner (respond.respondAlias dispatcher alias tag reply)
       (respond.respondAlias dispatcher (ρ.ref alias) (tag.rename ρ) (reply.rename ρ)) := by
   lynx_injected_equivariant
@@ -477,42 +477,7 @@ theorem respondRecorded.equivariant (ρ : Renaming) (owner : PID) (dispatcher : 
     Rel ρ owner (respondRecorded dispatcher caller reply)
       (respondRecorded dispatcher (caller.rename ρ) (reply.rename ρ)) := by
   unfold respondRecorded
-  split
-  · exact respond.equivariant ρ owner dispatcher dispatching caller reply
-  · refine rel_get fun env _ => ?_
-    have responds := respond.equivariant ρ owner dispatcher dispatching caller reply
-    simp only [Renaming.envOf]
-    cases recorded : env.recorded with
-    | none => exact responds
-    | some term =>
-      simp only [Option.map_some]
-      cases term with
-      | tuple elements =>
-        obtain ⟨elements⟩ := elements
-        simp only [Term.rename_tuple]
-        match elements with
-        | [tag, state, history, fresh] =>
-          simp only [Term.renameList_cons, Term.renameList_nil]
-          by_cases server : tag = .atom "lynx_server"
-          · subst server
-            have set := ResultRenamed.set (ρ := ρ) (owner := owner)
-              (related := fun value value' => value' = Renames.rename ρ value)
-              { env with recorded := some (serverRecord state history
-                  (.cons (.tuple #[.atom "reply", caller, reply]) fresh)) } responds
-            exact set
-          · have renamed : tag.rename ρ ≠ .atom "lynx_server" := fun same => server ((rename_eq_atom tag _).1 same)
-            split <;> rename_i found
-            · simp only [Option.some.injEq, Term.tuple.injEq, Array.mk.injEq, List.cons.injEq] at found
-              exact absurd found.1 server
-            · split <;> rename_i found'
-              · simp only [Option.some.injEq, Term.tuple.injEq, Array.mk.injEq, List.cons.injEq] at found'
-                exact absurd found'.1 renamed
-              · exact responds
-        | [] | [_] | [_, _] | [_, _, _] | _ :: _ :: _ :: _ :: _ :: _ =>
-          simpa [Term.renameList_cons, Term.renameList_nil] using responds
-      | _ => simpa [Term.rename_integer, Term.rename_float, Term.rename_atom, Term.rename_bitstring,
-          Term.rename_cons, Term.rename_map, Term.rename_function, Term.rename_pid, Term.rename_reference,
-          Term.rename_nil] using responds
+  exact Term.recordEvent.equivariant ρ owner dispatcher _ (respond.equivariant ρ owner dispatcher dispatching caller reply)
 
 theorem action.equivariant (ρ : Renaming) (returned : Term) :
     TRel ρ (action returned) (action (returned.rename ρ)) := by

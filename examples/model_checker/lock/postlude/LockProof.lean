@@ -143,8 +143,9 @@ private theorem call_called {self target : PID} {tag request : Term} :
   simp only [Term.tuple.injEq, List.cons.injEq, Array.mk.injEq, and_true, true_and] at same
   exact ⟨self, tag, same.1.symm⟩
 
-/-- Taking and releasing the lock sends only calls. -/
-private theorem lockOnce_publishes {self : PID} (d : Dispatcher) (lock : Term) :
+/-- Taking and releasing the lock sends only calls, and records nothing, as a
+law's dispatcher keeps no histories. -/
+private theorem lockOnce_publishes {self : PID} (d : Dispatcher) (plain : d.histories = false) (lock : Term) :
     Result.Publishes lockAllowed self none (Elixir.Locker.«lock_once/1» d lock) := by
   unfold Elixir.Locker.«lock_once/1»
   refine (elixirCall_publishes _ _ _ _ fun _ _ _ _ => call_called).bind' fun _ => ?_
@@ -156,12 +157,12 @@ private theorem lockOnce_publishes {self : PID} (d : Dispatcher) (lock : Term) :
   · exact .error
 
 /-- A locker's turn sends only calls. -/
-theorem locker_publishes {self : PID} (d : Dispatcher) (state : Term) :
+theorem locker_publishes {self : PID} (d : Dispatcher) (state : Term) (plain : d.histories = false := by rfl) :
     Result.Publishes lockAllowed self none (Elixir.Locker.«turn/1» d state) := by
   unfold Elixir.Locker.«turn/1»
   split
   · refine Result.Publishes.bind' ?_ fun _ =>
-      (lockOnce_publishes _ _).bind' fun _ => Result.Publishes.bind' ?_ fun _ => .ok
+      (lockOnce_publishes _ plain _).bind' fun _ => Result.Publishes.bind' ?_ fun _ => .ok
     · refine Result.Publishes.bind' ?_ fun _ => ?_
       · cases Erlang.erlang.«==/2» _ _ <;> first | exact .ok | exact .error
       · split
@@ -177,7 +178,7 @@ theorem locker_publishes {self : PID} (d : Dispatcher) (state : Term) :
       · cases Erlang.erlang.«==/2» _ _ <;> first | exact .ok | exact .error
       · split
         · exact .ok
-        · exact lockOnce_publishes _ _
+        · exact lockOnce_publishes _ plain _
         · exact .error
   · exact .error
 

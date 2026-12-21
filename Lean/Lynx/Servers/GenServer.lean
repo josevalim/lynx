@@ -80,12 +80,13 @@ Erlang code, for the law's checks to read at the end, and continue. -/
   else next
 
 /-- The record of a server that keeps its history (`Callbacks.histories`):
-`{lynx_server, State, History, Fresh}`, where `Fresh` holds the replies it sent
-with `GenServer.reply/2` since its last callback ended, most recent first. -/
+`{lynx_server, State, History, Fresh}`, where `Fresh` holds the events since
+its last callback ended, most recent first: the replies it sent with
+`GenServer.reply/2` and the messages it sent (`Lynx.Term.recordEvent`). -/
 @[expose] def serverRecord (state history fresh : Term) : Term :=
   .tuple #[.atom "lynx_server", state, history, fresh]
 
-/-- The history and fresh replies of a server's record (`serverRecord`), or
+/-- The history and fresh events of a server's record (`serverRecord`), or
 none before its first callback ends. In a law whose servers keep their
 histories, a server records nothing else, until it ends as its invariant
 rejects a callback (`rejectedRecord`). -/
@@ -107,12 +108,12 @@ in front of the list. -/
   | some collector => callback collector.«collect/2» (· event history)
   | none => .ok (.cons event history)
 
-/-- A history with the replies of `fresh`, most recent first, collected
+/-- A history with the events of `fresh`, most recent first, collected
 oldest first. -/
 @[expose] def collectFresh (callbacks : Callbacks) (history : Term) : Term → Result
-  | .cons reply rest => do
+  | .cons event rest => do
     let history ← collectFresh callbacks history rest
-    collect callbacks history reply
+    collect callbacks history event
   | _ => .ok history
 
 /-- The verdict of two of a law's predicates of the same kind for a server,
@@ -139,14 +140,14 @@ server with its exception. -/
     | .atom "true" => next
     | value => rejected (.error (.exit (.tuple #[.atom "lynx_invariant", value])))
 
-/-- The replies of `fresh`, most recent first, put oldest first in front of
+/-- The events of `fresh`, most recent first, put oldest first in front of
 `collected`. -/
 @[expose] def oldestFirst : Term → Term → Term
-  | .cons reply rest, collected => oldestFirst rest (.cons reply collected)
+  | .cons event rest, collected => oldestFirst rest (.cons event collected)
   | _, collected => collected
 
 /-- The events a callback collects, oldest first: its own, if it has one, and
-then the replies of `fresh`, which holds them most recent first (`holds`). -/
+then the events of `fresh`, which holds them most recent first (`holds`). -/
 @[expose] def collectedEvents (event : Option Term) (fresh : Term) : Term :=
   match event with
   | some event => .cons event (oldestFirst fresh .nil)
@@ -162,7 +163,7 @@ counterexamples to show. -/
 /-- Check the law's invariant of the state a callback returned (`checked`)
 and continue. A server that keeps its history starts it once the server's
 `init/1` returns (`initialHistory`), collects each later callback's event
-and then the replies it sent with `GenServer.reply/2` during it (`collect`),
+and then the replies and messages it sent during it (`collect`),
 and records its state and history in its environment, writing what it read,
 so that reading and recording take one step (`Concurrent.Kernel.State.read`). The
 collector and the invariant cannot change the environment in between, as
@@ -170,8 +171,8 @@ the translator rejects those that read or change the process. When the
 invariant rejects them, the server records them instead with the events it
 collected (`rejectedRecord`), which it publishes as it ends. Otherwise its
 history is empty, and the state is recorded when the server `publishes`
-(`observed`). Only the server's `init/1` has no event, and the replies it
-sends are not collected, as the server has no record yet. -/
+(`observed`). Only the server's `init/1` has no event, and the replies and
+messages it sends are not collected, as the server has no record yet. -/
 @[expose] def holds (callbacks : Callbacks) (state : Term) (event : Option Term) (next : Result) : Result :=
   if callbacks.histories then
     .get fun env => do
@@ -313,36 +314,26 @@ Callers that are not `{To, Tag}` raise `function_clause`. -/
     | .cons (.atom "alias") (.reference alias) => respondAlias dispatcher alias tag reply
     | .cons (.cons (.atom "alias") (.reference alias)) _ => respondAlias dispatcher alias tag reply
     | _ =>
-      Result.tryWith («send/2» dispatcher to (.tuple #[tag, reply])) (fun _ => pure (.atom "ok"))
+      Result.tryWith (Term.sendMessage to (.tuple #[tag, reply])) (fun _ => pure (.atom "ok"))
         fun _ => pure (.atom "ok")
   | _ => .error (.error (.atom "function_clause"))
 where
   /-- Reply through the alias the tag carries. -/
-  respondAlias (dispatcher : Dispatcher) (alias : List Nat) (tag reply : Term) : Result := do
-    let _ ← «send/2» dispatcher (.reference alias) (.tuple #[tag, reply])
+  respondAlias (_ : Dispatcher) (alias : List Nat) (tag reply : Term) : Result := do
+    let _ ← Term.sendMessage (.reference alias) (.tuple #[tag, reply])
     pure (.atom "ok")
 
 /-- Reply to a caller, as `gen_server:reply/2` does (`respond`). In a law whose
 servers keep their histories (`Dispatcher.histories`), a server adds
-`{reply, Caller, Reply}` to the replies of its current callback, which its
-history takes in once the callback ends (`holds`). Other processes, such as
-clients, record states of their own, so only a record tagged as a server's
-(`serverRecord`) takes it in. Atoms named `lynx_*` are Lynx's, so no state of
-theirs has this shape. -/
+`{reply, Caller, Reply}` to the events of its current callback
+(`Lynx.Term.recordEvent`). -/
 @[expose] def respondRecorded (dispatcher : Dispatcher) (caller reply : Term) : Result :=
-  if !dispatcher.histories then respond dispatcher caller reply else
-  .get fun env =>
-    match env.recorded with
-    | some (.tuple ⟨[.atom "lynx_server", state, history, fresh]⟩) =>
-      .set { env with recorded := some (serverRecord state history
-          (.cons (.tuple #[.atom "reply", caller, reply]) fresh)) }
-        (respond dispatcher caller reply)
-    | _ => respond dispatcher caller reply
+  Term.recordEvent dispatcher (.tuple #[.atom "reply", caller, reply]) (respond dispatcher caller reply)
 
 /-- Without histories, replying records nothing (`respondRecorded`). -/
 theorem respondRecorded_of_plain {dispatcher : Dispatcher} (plain : dispatcher.histories = false)
     (caller reply : Term) : respondRecorded dispatcher caller reply = respond dispatcher caller reply := by
-  simp [respondRecorded, plain]
+  simp [respondRecorded, Term.recordEvent_of_plain plain]
 
 /-- Act on what `handle_call/3` returned, as `gen_server:handle_msg/3` does,
 continuing with `next`. `{stop, Reason, Reply, State}` replies once
@@ -558,9 +549,9 @@ and then waits forever (`Loop.idle`), which no run of a law ends in
 
 /-- Send `{Kind, Tag, Return}` to the starter, as `proc_lib:init_ack/2` and
 `proc_lib:init_fail/3` do. -/
-@[expose] def reply (dispatcher : Dispatcher) (starter : PID) (tag : Term) (kind : String)
+@[expose] def reply (_ : Dispatcher) (starter : PID) (tag : Term) (kind : String)
     (value : Term) : Result :=
-  «send/2» dispatcher (.pid starter) (.tuple #[.atom kind, tag, value])
+  Term.sendMessage (.pid starter) (.tuple #[.atom kind, tag, value])
 
 /-- Act on what `init/1` returned, as `gen_server:init_it/6` does. A returned
 state is first checked with `holds`, before the starter is answered. -/
