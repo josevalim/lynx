@@ -493,11 +493,21 @@ theorem respondRecorded.equivariant (ρ : Renaming) (owner : PID) (dispatcher : 
         match elements with
         | [tag, state, history, fresh] =>
           simp only [Term.renameList_cons, Term.renameList_nil]
-          have set := ResultRenamed.set (ρ := ρ) (owner := owner)
-            (related := fun value value' => value' = Renames.rename ρ value)
-            { env with recorded := some (serverRecord state history
-                (.cons (.tuple #[.atom "reply", caller, reply]) fresh)) } responds
-          exact set
+          by_cases server : tag = .atom "lynx_server"
+          · subst server
+            have set := ResultRenamed.set (ρ := ρ) (owner := owner)
+              (related := fun value value' => value' = Renames.rename ρ value)
+              { env with recorded := some (serverRecord state history
+                  (.cons (.tuple #[.atom "reply", caller, reply]) fresh)) } responds
+            exact set
+          · have renamed : tag.rename ρ ≠ .atom "lynx_server" := fun same => server ((rename_eq_atom tag _).1 same)
+            split <;> rename_i found
+            · simp only [Option.some.injEq, Term.tuple.injEq, Array.mk.injEq, List.cons.injEq] at found
+              exact absurd found.1 server
+            · split <;> rename_i found'
+              · simp only [Option.some.injEq, Term.tuple.injEq, Array.mk.injEq, List.cons.injEq] at found'
+                exact absurd found'.1 renamed
+              · exact responds
         | [] | [_] | [_, _] | [_, _, _] | _ :: _ :: _ :: _ :: _ :: _ =>
           simpa [Term.renameList_cons, Term.renameList_nil] using responds
       | _ => simpa [Term.rename_integer, Term.rename_float, Term.rename_atom, Term.rename_bitstring,

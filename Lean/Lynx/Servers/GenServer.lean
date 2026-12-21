@@ -325,12 +325,15 @@ where
 /-- Reply to a caller, as `gen_server:reply/2` does (`respond`). In a law whose
 servers keep their histories (`Dispatcher.histories`), a server adds
 `{reply, Caller, Reply}` to the replies of its current callback, which its
-history takes in once the callback ends (`holds`). -/
+history takes in once the callback ends (`holds`). Other processes, such as
+clients, record states of their own, so only a record tagged as a server's
+(`serverRecord`) takes it in. Atoms named `lynx_*` are Lynx's, so no state of
+theirs has this shape. -/
 @[expose] def respondRecorded (dispatcher : Dispatcher) (caller reply : Term) : Result :=
   if !dispatcher.histories then respond dispatcher caller reply else
   .get fun env =>
     match env.recorded with
-    | some (.tuple ⟨[_, state, history, fresh]⟩) =>
+    | some (.tuple ⟨[.atom "lynx_server", state, history, fresh]⟩) =>
       .set { env with recorded := some (serverRecord state history
           (.cons (.tuple #[.atom "reply", caller, reply]) fresh)) }
         (respond dispatcher caller reply)

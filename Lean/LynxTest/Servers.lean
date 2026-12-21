@@ -495,4 +495,30 @@ theorem histories_record_rejected_init :
         [⟨.atom "callers", caller, .nil⟩] 1 1 false false true)) = true := by
   decide_check
 
+/-- A client that records a state shaped as a server's record, replies with
+`GenServer.reply/2`, and raises, publishing the state it recorded last. -/
+private def replyingClient : Client.Callbacks :=
+  { «init/2» := some fun servers _ => pure servers
+    «turn/1» := some fun _ => do
+      let _ ← Client.update (.tuple #[.atom "a", .atom "b", .atom "c", .nil])
+      let _ ← Erlang.gen_server.«reply/2» recording (.tuple #[.pid [2], .atom "tag"]) (.atom "x")
+      .error (.error (.atom "boom")) }
+
+/-- Whether the client, `[2]`, published the state it recorded. -/
+private def clientKept : Concurrent.Kernel.Config Term → Bool
+  | .running state _ _ false =>
+    match Concurrent.Kernel.find? (·.1 == [2]) state.published with
+    | some (_, .tuple ⟨[.atom "a", .atom "b", .atom "c", .nil]⟩) => true
+    | _ => false
+  | _ => false
+
+/-- Only a server's record takes in its replies: a client replying with
+`GenServer.reply/2` keeps the state it recorded, though shaped as a server's
+record but for its tag. -/
+theorem histories_skip_client_replies :
+    Concurrent.Kernel.check clientKept 128
+      (.start {} (Lynx.Servers.root recording [⟨.atom "counter", .atom "counter", casting, .integer 0⟩]
+        [⟨.atom "callers", replyingClient, .nil⟩] 1 1 false false true)) = true := by
+  decide_check
+
 end LynxTest.Servers
