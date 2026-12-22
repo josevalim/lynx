@@ -50,6 +50,8 @@ class Renames (α : Type) where
 @[reducible] instance : Renames UInt8 := ⟨fun _ value => value⟩
 @[reducible] instance : Renames ByteArray := ⟨fun _ value => value⟩
 @[reducible] instance : Renames (List UInt8) := ⟨fun _ value => value⟩
+@[reducible] instance : Renames Char := ⟨fun _ value => value⟩
+@[reducible] instance : Renames (List Char) := ⟨fun _ value => value⟩
 @[reducible] instance : Renames (List (List UInt8)) := ⟨fun _ value => value⟩
 @[reducible] instance : Renames Term.FiniteFloat := ⟨fun _ value => value⟩
 @[reducible] instance : Renames TableType := ⟨fun _ value => value⟩

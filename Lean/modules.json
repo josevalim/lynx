@@ -1,4 +1,7 @@
-{"sets":
+{"unicode":
+ {"characters_to_list/2": {"pure": true},
+  "characters_to_binary/2": {"pure": true}},
+ "sets":
  {"union/2": {"pure": true},
   "subtract/2": {"pure": true, "marked": true},
   "size/1": {"pure": true},

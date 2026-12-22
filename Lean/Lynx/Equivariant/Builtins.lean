@@ -51,6 +51,34 @@ public theorem _root_.Lynx.Ets.bindField.equivariant (ρ : Renaming) (value : Te
       · cases Ets.bindField value rest <;> rfl
       · rfl
 
+/-- `Lynx.Unicode.convert` keeps what was left of the data at an invalid
+character, which the automation cannot follow through its recursive calls. -/
+public theorem _root_.Lynx.Unicode.convert.equivariant (ρ : Renaming) (latin1 : Bool) :
+    ∀ (data : Term) (element : Bool) (chars : List Char) (pending : List UInt8),
+      Unicode.convert latin1 (data.rename ρ) element chars pending =
+        Concurrent.Equivariant.Renames.rename ρ (Unicode.convert latin1 data element chars pending)
+  | .cons head tail, element, chars, pending => by
+    rw [Term.rename_cons, Unicode.convert, Unicode.convert,
+      Lynx.Unicode.convert.equivariant ρ latin1 head true chars pending]
+    rcases Unicode.convert latin1 head true chars pending with ⟨chars, pending, _ | rest⟩
+    · exact Lynx.Unicode.convert.equivariant ρ latin1 tail false chars pending
+    · simp only [Concurrent.Equivariant.Renames.rename, Option.map_some, Term.rename_cons]
+  | .bitstring bytes last valid, element, chars, pending => by
+    rw [Term.rename_bitstring]
+    unfold Unicode.convert
+    split <;> (try split) <;>
+      simp_all [Concurrent.Equivariant.Renames.rename, Option.map_map, Function.comp_def,
+        Unicode.binary, Term.rename_bitstring]
+  | .integer n, element, chars, pending => by
+    rw [Term.rename_integer]
+    cases element <;> cases pending <;> simp only [Unicode.convert] <;>
+      cases Unicode.character latin1 n <;>
+      simp [Concurrent.Equivariant.Renames.rename, Term.rename_integer]
+  | .nil, _, _, _ => rfl
+  | .float _, _, _, _ | .atom _, _, _, _ | .reference _, _, _, _ | .function .., _, _, _
+  | .pid _, _, _, _ | .tuple _, _, _, _ | .map _, _, _, _ => by
+    simp [Unicode.convert, Concurrent.Equivariant.Renames.rename]
+
 -- Helpers built-ins call, and `cancel_timer/2`, which its marked variant calls
 -- once it finds that the reply is not the time a timer had left.
 lynx_internal_equivariant_lemmas
@@ -63,6 +91,9 @@ lynx_internal_equivariant_lemmas
   Lynx.Ets.element Lynx.Ets.update Lynx.Ets.updateList Lynx.Ets.updates Lynx.Ets.setoptList
   Lynx.Ets.setopts Lynx.Ets.counter Lynx.Ets.counterList Lynx.Ets.counters Lynx.Ets.counterReply
   Lynx.Ets.expected Lynx.Ets.replace Lynx.Ets.replacement
+  Lynx.Unicode.binary Lynx.Unicode.scan Lynx.Unicode.character
+  Lynx.Unicode.encoding Lynx.Unicode.utf16or32 Lynx.Unicode.charList Lynx.Unicode.output
+  Lynx.Unicode.reply Lynx.Unicode.characters
 
 end Lynx.Equivariance.Builtins
 

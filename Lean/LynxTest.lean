@@ -13,6 +13,7 @@ import LynxTest.Modules.Erlang
 import LynxTest.Modules.Maps
 import LynxTest.Modules.Sets
 import LynxTest.Modules.Binary
+import LynxTest.Modules.Unicode
 import LynxTest.Modules.ErtsInternal
 import LynxTest.Modules.Math
 import LynxTest.Modules.Conversions

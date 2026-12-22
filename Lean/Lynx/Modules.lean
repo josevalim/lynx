@@ -19,6 +19,7 @@ public import Lynx.Modules.Erlang.maps
 public import Lynx.Modules.Erlang.math
 public import Lynx.Modules.Erlang.persistent_term
 public import Lynx.Modules.Erlang.sets
+public import Lynx.Modules.Erlang.unicode
 
 /-! Every model of an Erlang or Elixir module. The runner links them all, so that
 checks run their compiled code rather than interpret it (`LynxTest.PublicApi`
