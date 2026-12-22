@@ -990,4 +990,13 @@ instance : LawfulBEq TableAccess where
     change TableAccess.beq access access = true
     cases access <;> simp [TableAccess.beq]
 
+/-- Works around lean4lean's replay (digama0/lean4lean#69). lean4lean adds `Char.ofNat`
+and `String.ofList` to the dependencies of the first declaration with a string literal
+it meets, and replays those dependencies in name order, so another dependency with a
+string literal can be added before them. lean4lean replays declarations in the order of
+their names' hashes. The suffix gives this name a hash below 2^35, the lowest in the
+environment, so it is replayed first and adds both before any declaration with a string
+literal. Remove it once lean4lean is fixed. -/
+theorem charOfNatFirst879528131 : String.ofList [Char.ofNat 0] = String.ofList [Char.ofNat 0] := rfl
+
 end Lynx
