@@ -1,6 +1,7 @@
 module
 
 public import Lynx.Term
+public import Lynx.Modules.Erlang.erlang.Guards
 
 @[expose] public section
 
@@ -170,6 +171,20 @@ def «match/3» (subject pattern options : Term) : Except Exception Term :=
 
 def «match/2» (subject pattern : Term) : Except Exception Term :=
   «match/3» subject pattern .nil
+
+def «part/3» (subject position length : Term) : Except Exception Term :=
+  Erlang.erlang.«binary_part/3» subject position length
+
+theorem «part/3_binary_part» (subject position length : Term) :
+    «part/3» subject position length = Erlang.erlang.«binary_part/3» subject position length :=
+  rfl
+
+def «part/2» (subject range : Term) : Except Exception Term :=
+  Erlang.erlang.«binary_part/2» subject range
+
+theorem «part/2_binary_part» (subject range : Term) :
+    «part/2» subject range = Erlang.erlang.«binary_part/2» subject range :=
+  rfl
 
 end Erlang.binary
 

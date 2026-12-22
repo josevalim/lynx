@@ -220,6 +220,8 @@
  "binary":
  {"split/3": {"pure": true},
   "split/2": {"pure": true},
+  "part/3": {"pure": true},
+  "part/2": {"pure": true},
   "match/3": {"pure": true},
   "match/2": {"pure": true},
   "last/1": {"pure": true},
