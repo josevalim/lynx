@@ -116,6 +116,19 @@ defmodule Lynx.Translation do
 
   def marked_builtins, do: MapSet.new(@marked_builtins)
 
+  # The functions built into Lean of each module.
+  @builtin_functions (for {module, functions} <- @modules, into: %{} do
+                        keys =
+                          for {name, _} <- functions do
+                            [arity | parts] = name |> String.split("/") |> Enum.reverse()
+
+                            {parts |> Enum.reverse() |> Enum.join("/") |> String.to_atom(),
+                             String.to_integer(arity)}
+                          end
+
+                        {String.to_atom(module), keys}
+                      end)
+
   for {module, functions} <- @modules,
       {name, %{"pure" => pure}} <- functions do
     [arity | parts] = name |> String.split("/") |> Enum.reverse()
@@ -777,17 +790,27 @@ defmodule Lynx.Translation do
         do: for({function, arity} <- Map.keys(module.definitions), do: {name, function, arity}),
         else: translation.cutoffs
 
-    definitions =
-      Enum.reduce(cutoffs, module.definitions, fn
-        {^name, function, arity}, definitions ->
-          validate_function!(module, name, function, arity, fn -> [file: module.file] end)
+    # Functions defined in Lean, cut off or built in, are called by module
+    # name, as from other modules, which `remote_call/6` resolves, rather than
+    # translated. Requested functions built into Lean are translated.
+    cut =
+      for {^name, function, arity} <- cutoffs, uniq: true do
+        validate_function!(module, name, function, arity, fn -> [file: module.file] end)
+        {function, arity}
+      end
 
-          Map.update!(definitions, {function, arity}, fn
-            {:function, core} -> {:cutoff, core}
-          end)
+    builtin =
+      for key <- Map.get(@builtin_functions, name, []),
+          Map.has_key?(module.definitions, key),
+          key not in names,
+          do: key
 
-        _, definitions ->
-          definitions
+    definitions = Map.merge(module.definitions, Map.from_keys(cut ++ builtin, :lean))
+    {requested_cut, names} = Enum.split_with(names, &(&1 in cut))
+
+    translation =
+      Enum.reduce(requested_cut, translation, fn {function, arity}, translation ->
+        define_cutoff(translation, name, function, arity)
       end)
 
     context = {%{translation | stack: [name | stack]}, &remote_call/6}
@@ -887,8 +910,9 @@ defmodule Lynx.Translation do
         do: {:cutoffs, module},
         else: module
 
+    # A module calling its own cut off functions imports them too.
     translation =
-      if module == caller do
+      if dependency == caller do
         translation
       else
         update_in(translation.external_calls[caller], fn
@@ -928,10 +952,15 @@ defmodule Lynx.Translation do
           raise_unsupported!(module, function, arity, location)
         end
 
-        # Calls by module name reach only exported functions, as in OTP.
+        # Calls by module name reach only exported functions, as in OTP. Local
+        # calls to the caller's own cut off functions come here too.
         cond do
           module != caller ->
             translate_remote(translation, module, function, arity, span_anno)
+
+          cut?(translation, module, function, arity) ->
+            translation = define_cutoff(translation, module, function, arity)
+            {{:pure, false}, translation.funs, translation}
 
           exported?(translation.modules[caller], function, arity) ->
             :local
@@ -1361,14 +1390,8 @@ defmodule Lynx.Translation do
 
             # Modules holding only cut off functions have no file, so calls that
             # name them, such as to callbacks they do not define, import nothing.
-            # A module calling its own cut off functions imports them too.
-            own =
-              if Enum.any?(translation.modules[name].translations, &cutoff?/1),
-                do: [{:cutoffs, name}],
-                else: []
-
             imports =
-              for dependency <- Enum.concat(Map.get(external_calls, name, MapSet.new()), own),
+              for dependency <- Map.get(external_calls, name, MapSet.new()),
                   importable?(dependency, files_modules, cutoffs, modules, builtin_modules),
                   into: MapSet.new(),
                   do: dependency

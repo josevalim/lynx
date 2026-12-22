@@ -311,8 +311,10 @@ purity_rank(concurrent) -> 3.
 %% Local purity is propagated by Lynx.Translation.
 %% Unsupported constructs return their annotations and pretty-printed Core as a UTF-8 binary.
 %% Dispatch is `none`, or the protocol the module implements and calls, its
-%% definitions, and those of its functions that are cut off.
--spec translate(module(), #{{atom(), arity()} => {function | cutoff, cerl:c_fun()}}, [{atom(), arity()}], map(),
+%% definitions, and those of its functions that are cut off. Definitions marked
+%% `lean` are defined in Lean, cut off or built in, rather than translated, and
+%% are called by module name.
+-spec translate(module(), #{{atom(), arity()} => {function, cerl:c_fun()} | lean}, [{atom(), arity()}], map(),
                 #{term() => binary()}, map(), [{atom(), arity()}], [mfa()],
                 {term(), fun((term(), module(), atom(), arity(), list(), map()) ->
                     {{purity(), boolean()}, map(), term()} | local)},
@@ -361,7 +363,7 @@ translate_def(Name, {function, #c_fun{anno = Anno, vars = Vars0, body = Body0}},
         true -> {Vars0, Body0};
         false -> rename_parameters(Vars0, Body0)
     end,
-    try translate_definition(Name, Anno, Vars, {function, Body}, State)
+    try translate_definition(Name, Anno, Vars, Body, State)
     catch
         throw:{error, Core, Reason} ->
             %% Compiler-generated primops may have no source position.
@@ -370,9 +372,7 @@ translate_def(Name, {function, #c_fun{anno = Anno, vars = Vars0, body = Body0}},
                 [] -> core_error(cerl:set_ann(Core, cerl:get_ann(Core) ++ Anno), Reason);
                 _ -> core_error(Core, Reason)
             end
-    end;
-translate_def(Name, {cutoff, #c_fun{anno = Anno, vars = Vars}}, State) ->
-    translate_definition(Name, Anno, Vars, cutoff, State).
+    end.
 
 %% Core names parameters _0, _1, ... and binds them again in every clause of the
 %% body's case, as in case <_0, _1> of <[H | T], Acc> -> ... When every clause binds
@@ -465,33 +465,22 @@ rename_variables(Tree, Substitution) ->
     (Node) -> Node
     end, Tree).
 
-translate_definition(Name, Anno, Vars, Definition, State0) ->
+translate_definition(Name, Anno, Vars, Body, State0) ->
     Facts = maps:from_list([{Var, {Index, eq}} ||
         {#c_var{name = Var}, Index} <- lists:zip(Vars, lists:seq(0, length(Vars) - 1))]),
     State1 = State0#state{name = Name, local_calls = #{}, purity = pure, dispatches = false,
                           next_var = 0, anonymous = 0, labels = #{},
                           size_facts = Facts, size_calls = [],
                           translated = (State0#state.translated)#{Name => pending}},
-    {Def, State2} = case Definition of
-        cutoff ->
-            {Function, Arity} = Name,
-            Cutoff = 'Elixir.Exception':format_mfa(State1#state.module, Function, Arity),
-            {node(~"def", Anno, #{
-                ~"name" => function_name(Name),
-                ~"params" => [variable(Var) || Var <- Vars],
-                ~"body" => node(~"cutoff", Anno, #{~"function" => Cutoff})
-            }), State1};
-        {function, Body} ->
-            {Translated, Next} = expression(Body, State1),
-            TranslatedBody = lists:foldr(fun(Size, Acc) ->
-                node(~"nonzero_width", Anno, #{~"size" => variable(Size), ~"body" => Acc})
-            end, Translated, proplists:get_value(lynx_nonzero_widths, Anno, [])),
-            {node(~"def", Anno, #{
-                ~"name" => function_name(Name),
-                ~"params" => [variable(Var) || Var <- Vars],
-                ~"body" => TranslatedBody
-            }), Next}
-    end,
+    {Translated, State2} = expression(Body, State1),
+    TranslatedBody = lists:foldr(fun(Size, Acc) ->
+        node(~"nonzero_width", Anno, #{~"size" => variable(Size), ~"body" => Acc})
+    end, Translated, proplists:get_value(lynx_nonzero_widths, Anno, [])),
+    Def = node(~"def", Anno, #{
+        ~"name" => function_name(Name),
+        ~"params" => [variable(Var) || Var <- Vars],
+        ~"body" => TranslatedBody
+    }),
     Entry = #{translation => Def, local_calls => maps:keys(State2#state.local_calls),
               size_calls => lists:reverse(State2#state.size_calls),
               purity => State2#state.purity, dispatches => State2#state.dispatches},
@@ -1297,20 +1286,14 @@ pattern_used_variables(Fun) ->
 var_names(Vars) -> [Name || #c_var{name = Name} <- Vars].
 
 computation_apply(#c_apply{anno = Anno, op = #c_var{name = Name}, args = Args} = Core, State0) ->
-    case maps:is_key(Name, State0#state.labels) of
-        true when Args =:= [] ->
+    case State0 of
+        #state{labels = #{Name := _}} when Args =:= [] ->
             {node(~"jump", Anno, #{~"label" => function_name(Name)}), State0};
-        true -> unsupported(Core);
-        false when is_map_key(Name, State0#state.defs),
-                   element(1, map_get(Name, State0#state.defs)) =:= cutoff ->
-            %% Cut off functions are defined in a file of their own, by their
-            %% qualified names, and do not return.
-            {TranslatedArgs, State1} = lists:mapfoldl(fun value/2, State0, Args),
-            State2 = translate_def(Name, State1),
-            {FunctionName, _} = Name,
-            {remote_call_node(module_name(State2#state.module), atom_to_binary(FunctionName, utf8),
-                              TranslatedArgs, {pure, false}, Anno), State2};
-        false ->
+        #state{labels = #{Name := _}} -> unsupported(Core);
+        #state{defs = #{Name := lean}} ->
+            {Function, _} = Name,
+            remote_call(State0#state.module, Function, Args, Anno, State0);
+        _ ->
             {TranslatedArgs, State1} = lists:mapfoldl(fun value/2, State0, Args),
             State2 = translate_def(Name, State1),
             Calls = case State2#state.name of
@@ -1963,9 +1946,12 @@ local_function_value(Lifted, Compiled, Captures, Arity, Anno, State0) ->
 %% distinct values. The entry calls the function through a wrapper named
 %% Module:Function.
 external_function_value(Module, Function, Arity, Anno, State0) ->
+    capture_function_value(Module, Function, Arity, true, Anno, State0).
+
+capture_function_value(Module, Function, Arity, External, Anno, State0) ->
     Key = {Module, Function, Arity},
     case maps:find(Key, State0#state.funs) of
-        {ok, Entry} -> function_node(Key, Entry, true, Anno, State0);
+        {ok, Entry} -> function_node(Key, Entry, External, Anno, State0);
         error ->
             Name = {list_to_atom(atom_to_list(Module) ++ ":" ++ atom_to_list(Function)), Arity},
             Args = [#c_var{name = Index} || Index <- lists:seq(0, Arity - 1)],
@@ -1975,14 +1961,18 @@ external_function_value(Module, Function, Arity, Anno, State0) ->
                 module = #c_literal{val = Module}, name = #c_literal{val = Function}, args = Args}},
             State1 = State0#state{funs = (State0#state.funs)#{Key => Entry}},
             State2 = translate_def(Name, {function, Fun}, State1),
-            function_node(Key, Entry, true, Anno, State2)
+            function_node(Key, Entry, External, Anno, State2)
     end.
 
 named_function_value(#c_var{anno = Anno, name = {Function, Arity} = Name}, State0) ->
     Key = {State0#state.module, Function, Arity},
-    case maps:find(Key, State0#state.funs) of
-        {ok, Entry} -> function_node(Key, Entry, false, Anno, State0);
-        error ->
+    case State0 of
+        #state{funs = #{Key := Entry}} -> function_node(Key, Entry, false, Anno, State0);
+        #state{defs = #{Name := lean}} ->
+            %% A local fun of a function defined in Lean calls it through the
+            %% entry external funs of it share.
+            capture_function_value(State0#state.module, Function, Arity, false, Anno, State0);
+        _ ->
             Entry = #{module => State0#state.module, name => Name, arity => Arity, captures => []},
             State1 = State0#state{funs = (State0#state.funs)#{Key => Entry}},
             State2 = translate_def(Name, State1),

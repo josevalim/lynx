@@ -1,27 +1,6 @@
 defmodule Lynx.CoreToLeanjTest do
   use ExUnit.Case, async: true
 
-  test "cutoffs retain the signature without traversing the original body" do
-    body = :cerl.c_primop(:cerl.c_atom(:unsupported_body), [])
-    defs = definitions([definition(:entry, body)])
-    {:function, core} = defs[{:entry, 1}]
-    defs = Map.put(defs, {:entry, 1}, {:cutoff, core})
-
-    assert {:ok,
-            %{
-              {:entry, 1} => %{
-                purity: :pure,
-                local_calls: [],
-                translation: %{
-                  "kind" => "def",
-                  "name" => "entry",
-                  "params" => [_],
-                  "body" => %{"kind" => "cutoff"}
-                }
-              }
-            }, []} = translate(defs)
-  end
-
   test "calls nested in arguments are bound in order before the call" do
     abs = :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:abs), [:cerl.c_var(0)])
     neg = :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:-), [:cerl.c_var(0)])
@@ -2049,18 +2028,24 @@ defmodule Lynx.CoreToLeanjTest do
     assert reason =~ "unsupported"
   end
 
-  test "calls to a module's own cut off functions name them by module" do
-    {:c_fun, _, vars, _} = entry = :cerl.c_fun([:cerl.c_var(0)], call(:helper))
-
+  # Functions defined in Lean, cut off or built in, are called and captured by
+  # module name, which the callback resolves, rather than translated.
+  test "calls to a module's own functions defined in Lean name them by module" do
     definitions = %{
-      {:entry, 1} => {:function, entry},
-      {:helper, 1} => {:cutoff, :cerl.c_fun(vars, :cerl.c_var(0))}
+      {:entry, 1} => {:function, :cerl.c_fun([:cerl.c_var(0)], call(:helper))},
+      {:capture, 0} => {:function, :cerl.c_fun([], :cerl.c_fname(:helper, 1))},
+      {:helper, 1} => :lean
     }
 
-    callback = fn calls, _, _, _, _, funs -> {{:pure, false}, funs, calls} end
+    callback = fn calls, module, name, arity, _, funs ->
+      {{:pure, false}, funs, [{module, name, arity} | calls]}
+    end
 
-    assert {:ok, %{{:entry, 1} => entry, {:helper, 1} => helper}, _, _, _} =
-             core_translate(:example, definitions, [{:entry, 1}], callback)
+    assert {:ok, translated, _, funs, calls} =
+             core_translate(:example, definitions, [{:entry, 1}, {:capture, 0}], callback)
+
+    assert [{:capture, 0}, {:entry, 1}, {:"example:helper", 1}] =
+             translated |> Map.keys() |> Enum.sort()
 
     assert %{
              local_calls: [],
@@ -2072,9 +2057,10 @@ defmodule Lynx.CoreToLeanjTest do
                  "purity" => "pure"
                }
              }
-           } = entry
+           } = translated[{:entry, 1}]
 
-    assert %{translation: %{"body" => %{"kind" => "cutoff"}}} = helper
+    assert %{{:example, :helper, 1} => %{name: {:"example:helper", 1}}} = funs
+    assert [{:example, :helper, 1}, {:example, :helper, 1}] = calls
   end
 
   test "dynamic targets join the function table" do

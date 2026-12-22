@@ -1793,6 +1793,30 @@ defmodule Lynx.TranslationTest do
       end
     end
 
+    # The rest of a module with functions built into Lean, here a stand-in for
+    # sets, calls them and captures them as they are built in, rather than
+    # translating them: union/2 would reach an unsupported built-in.
+    test "calls the functions built into Lean of the module it translates" do
+      core =
+        cerl("""
+        -module(sets).
+        -export([entry/1, capture/0, union/2]).
+        entry(Sets) -> union(Sets, Sets).
+        capture() -> fun union/2.
+        union(_, _) -> erlang:phash(a, 1).
+        """)
+
+      translation =
+        Translation.new()
+        |> Translation.add({"sets.erl", core})
+        |> Translation.translate(:sets, [{:entry, 1}, {:capture, 0}])
+
+      assert [{:capture, 0}, {:entry, 1}, {:"sets:union", 2}] =
+               translation.modules.sets.translations |> Map.keys() |> Enum.sort()
+
+      assert %{{:sets, :union, 2} => %{name: {:"sets:union", 2}}} = translation.funs
+    end
+
     test "does not cut off functions built into Lean" do
       assert_raise ArgumentError, "cannot cut off :erlang.abs/1, which is built into Lean", fn ->
         Translation.new(cutoffs: [{:erlang, :abs, 1}])
@@ -1978,7 +2002,17 @@ defmodule Lynx.TranslationTest do
                %{
                  "module" => "Erlang.example",
                  "imports" => ["Erlang.dependency", "Erlang.example._cutoffs"],
-                 "contents" => [%{"name" => "entry"}]
+                 "contents" => [
+                   %{"name" => "entry"},
+                   %{
+                     "name" => "example:helper",
+                     "body" => %{
+                       "kind" => "remote_call",
+                       "module" => "Erlang.example",
+                       "name" => "helper"
+                     }
+                   }
+                 ]
                },
                %{
                  "module" => "Erlang.program",
@@ -1991,13 +2025,15 @@ defmodule Lynx.TranslationTest do
                }
              ] = files
 
+      # The captured function is called through the wrapper its external
+      # captures share.
       assert %{
                "module" => "example",
                "name" => "helper",
                "body" => %{
                  "kind" => "remote_call",
                  "module" => "Erlang.example",
-                 "name" => "helper"
+                 "name" => "example:helper"
                }
              } = entry
     end
