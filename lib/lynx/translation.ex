@@ -93,8 +93,11 @@ defmodule Lynx.Translation do
     {:erlang, :function_exported, 3} => {:pure, true},
     {:erlang, :module_loaded, 1} => {:pure, true},
     {:maps, :filter, 2} => {:pure, true},
+    {:maps, :filtermap, 2} => {:pure, true},
     {:maps, :fold, 3} => {:pure, true},
+    {:maps, :foreach, 2} => {:pure, true},
     {:maps, :intersect_with, 3} => {:pure, true},
+    {:maps, :map, 2} => {:pure, true},
     {:maps, :merge_with, 3} => {:pure, true}
   }
 

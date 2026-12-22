@@ -1334,6 +1334,90 @@ private theorem filter_decides_x {value : Term} (unnamed : Term.Marked.hasPidOrR
 
 end Decisions
 
+/-- What `filtermap/2` decides by its function's result, on a value without names. -/
+private theorem filtermap_decides {ρ : Renaming} {owner : PID} {value : Term}
+    (unnamed : Term.Marked.hasPidOrRef value = false) (result : Term) :
+    Rel ρ owner
+      (match result with
+        | .atom "true" => pure (some value)
+        | .tuple ⟨[.atom "true", replaced]⟩ => pure (some replaced)
+        | .atom "false" => pure none
+        | other => throw (.error (.tuple #[.atom "case_clause", other])) : Result (Option Term))
+      (match result.rename ρ with
+        | .atom "true" => pure (some value)
+        | .tuple ⟨[.atom "true", replaced]⟩ => pure (some replaced)
+        | .atom "false" => pure none
+        | other => throw (.error (.tuple #[.atom "case_clause", other]))) := by
+  cases result with
+  | atom text =>
+    simp only [Term.rename_atom]
+    split <;> first
+      | (exfalso; simp_all; done)
+      | exact rel_pure (by simp [Renames.rename, rename_of_unnamed unnamed])
+      | exact rel_error (α := Option Term) rfl
+  | tuple elements =>
+    rcases elements with ⟨_ | ⟨first, _ | ⟨second, _ | ⟨third, more⟩⟩⟩⟩
+    · exact rel_error (α := Option Term) rfl
+    · simp only [Term.rename_tuple, Term.renameList_cons, Term.renameList_nil]
+      split <;> first
+        | (exfalso; simp_all; done)
+        | exact rel_error (by simp [Renaming.exception, Term.renameList_eq])
+    · cases first with
+      | atom text =>
+        simp only [Term.rename_tuple, Term.renameList_cons, Term.renameList_nil, Term.rename_atom]
+        by_cases yes : text = "true"
+        · subst yes
+          exact rel_pure (α := Option Term) rfl
+        · split <;> first | (exfalso; simp_all; done) | (split <;> first | (exfalso; simp_all; done) | exact rel_error (α := Option Term) rfl)
+      | _ => exact rel_error (α := Option Term) rfl
+    · simp only [Term.rename_tuple, Term.renameList_cons]
+      split <;> first
+        | (exfalso; simp_all; done)
+        | exact rel_error (by simp [Renaming.exception, Term.renameList_eq])
+  | _ => exact rel_error (α := Option Term) rfl
+
+/-- `filtermap_decides` without a process. -/
+private theorem filtermap_decides_x {ρ : Renaming} {value : Term}
+    (unnamed : Term.Marked.hasPidOrRef value = false) (result : Term) :
+    XRel ρ
+      (match result with
+        | .atom "true" => pure (some value)
+        | .tuple ⟨[.atom "true", replaced]⟩ => pure (some replaced)
+        | .atom "false" => pure none
+        | other => throw (.error (.tuple #[.atom "case_clause", other])) : Except Exception (Option Term))
+      (match result.rename ρ with
+        | .atom "true" => pure (some value)
+        | .tuple ⟨[.atom "true", replaced]⟩ => pure (some replaced)
+        | .atom "false" => pure none
+        | other => throw (.error (.tuple #[.atom "case_clause", other]))) := by
+  cases result with
+  | atom text =>
+    simp only [Term.rename_atom]
+    split <;> first
+      | (exfalso; simp_all; done)
+      | exact x_pure (by simp [Renames.rename, rename_of_unnamed unnamed])
+      | exact x_error (α := Option Term) rfl
+  | tuple elements =>
+    rcases elements with ⟨_ | ⟨first, _ | ⟨second, _ | ⟨third, more⟩⟩⟩⟩
+    · exact x_error (α := Option Term) rfl
+    · simp only [Term.rename_tuple, Term.renameList_cons, Term.renameList_nil]
+      split <;> first
+        | (exfalso; simp_all; done)
+        | exact x_error (by simp [Renaming.exception, Term.renameList_eq])
+    · cases first with
+      | atom text =>
+        simp only [Term.rename_tuple, Term.renameList_cons, Term.renameList_nil, Term.rename_atom]
+        by_cases yes : text = "true"
+        · subst yes
+          exact x_pure (α := Option Term) rfl
+        · split <;> first | (exfalso; simp_all; done) | (split <;> first | (exfalso; simp_all; done) | exact x_error (α := Option Term) rfl)
+      | _ => exact x_error (α := Option Term) rfl
+    · simp only [Term.rename_tuple, Term.renameList_cons]
+      split <;> first
+        | (exfalso; simp_all; done)
+        | exact x_error (by simp [Renaming.exception, Term.renameList_eq])
+  | _ => exact x_error (α := Option Term) rfl
+
 public theorem _root_.Erlang.maps.«fold/3_marked».equivariantResult (ρ : Renaming) (owner : PID)
     (dispatcher : Dispatcher) (function init input : Term) (dispatching : dispatcher.Equivariant ρ) :
     Rel ρ owner (Erlang.maps.«fold/3_marked» (m := @Result) dispatcher function init input)
@@ -1386,6 +1470,52 @@ public theorem _root_.Erlang.maps.«fold/3_marked».equivariantExcept (ρ : Rena
       · split <;> split <;> first | exact x_error rfl | (exfalso; simp_all)
     | _ => exact x_error rfl
 
+public theorem _root_.Erlang.maps.«foreach/2_marked».equivariantResult (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (function input : Term) (dispatching : dispatcher.Equivariant ρ) :
+    Rel ρ owner (Erlang.maps.«foreach/2_marked» (m := @Result) dispatcher function input)
+      (Erlang.maps.«foreach/2_marked» (m := @Result) dispatcher (function.rename ρ) (input.rename ρ)) := by
+  unfold Erlang.maps.«foreach/2_marked» Term.Marked.unobservedM
+  simp only [List.any_cons, List.any_nil, Bool.or_false, hasPidOrRef_rename]
+  split
+  · exact rel_error rfl
+  · rename_i clean
+    simp only [Bool.not_eq_true] at clean
+    rw [rename_of_unnamed clean]
+    unfold Erlang.maps.«foreach/2»
+    cases function with
+    | function external module name arity captures =>
+      simp only [Term.rename_function]
+      by_cases two : arity = 2
+      · subst two
+        simp only [dispatch_result]
+        exact foldBindings_rel (init := .atom "ok") clean fun acc entry both =>
+          call_two_rel dispatching external module name captures both fun _ => rel_pure rfl
+      · split <;> split <;> first | exact rel_error rfl | (exfalso; simp_all)
+    | _ => exact rel_error rfl
+
+public theorem _root_.Erlang.maps.«foreach/2_marked».equivariantExcept (ρ : Renaming)
+    (dispatcher : Dispatcher) (function input : Term) (dispatching : dispatcher.Equivariant ρ) :
+    XRel ρ (Erlang.maps.«foreach/2_marked» (m := Except Exception) dispatcher function input)
+      (Erlang.maps.«foreach/2_marked» (m := Except Exception) dispatcher (function.rename ρ) (input.rename ρ)) := by
+  unfold Erlang.maps.«foreach/2_marked» Term.Marked.unobservedM
+  simp only [List.any_cons, List.any_nil, Bool.or_false, hasPidOrRef_rename]
+  split
+  · exact x_error rfl
+  · rename_i clean
+    simp only [Bool.not_eq_true] at clean
+    rw [rename_of_unnamed clean]
+    unfold Erlang.maps.«foreach/2»
+    cases function with
+    | function external module name arity captures =>
+      simp only [Term.rename_function]
+      by_cases two : arity = 2
+      · subst two
+        simp only [dispatch_except]
+        exact foldBindings_x (init := .atom "ok") clean fun acc entry both =>
+          pure_two_x dispatching external module name captures both fun _ => x_pure rfl
+      · split <;> split <;> first | exact x_error rfl | (exfalso; simp_all)
+    | _ => exact x_error rfl
+
 public theorem _root_.Erlang.maps.«filter/2_marked».equivariantResult (ρ : Renaming) (owner : PID)
     (dispatcher : Dispatcher) (predicate input : Term) (dispatching : dispatcher.Equivariant ρ) :
     Rel ρ owner (Erlang.maps.«filter/2_marked» (m := @Result) dispatcher predicate input)
@@ -1429,6 +1559,98 @@ public theorem _root_.Erlang.maps.«filter/2_marked».equivariantExcept (ρ : Re
         simp only [dispatch_except]
         exact filterMap_x clean fun entry both =>
           pure_two_x dispatching external module name captures both (filter_decides_x both.2)
+      · split <;> split <;> first | exact x_error rfl | (exfalso; simp_all)
+    | _ => exact x_error rfl
+
+public theorem _root_.Erlang.maps.«filtermap/2_marked».equivariantResult (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (function input : Term) (dispatching : dispatcher.Equivariant ρ) :
+    Rel ρ owner (Erlang.maps.«filtermap/2_marked» (m := @Result) dispatcher function input)
+      (Erlang.maps.«filtermap/2_marked» (m := @Result) dispatcher (function.rename ρ) (input.rename ρ)) := by
+  unfold Erlang.maps.«filtermap/2_marked» Term.Marked.unobservedM
+  simp only [List.any_cons, List.any_nil, Bool.or_false, hasPidOrRef_rename]
+  split
+  · exact rel_error rfl
+  · rename_i clean
+    simp only [Bool.not_eq_true] at clean
+    rw [rename_of_unnamed clean]
+    unfold Erlang.maps.«filtermap/2»
+    cases function with
+    | function external module name arity captures =>
+      simp only [Term.rename_function]
+      by_cases two : arity = 2
+      · subst two
+        simp only [dispatch_result]
+        exact filterMap_rel clean fun entry both =>
+          call_two_rel dispatching external module name captures both (filtermap_decides both.2)
+      · split <;> split <;> first | exact rel_error rfl | (exfalso; simp_all)
+    | _ => exact rel_error rfl
+
+public theorem _root_.Erlang.maps.«filtermap/2_marked».equivariantExcept (ρ : Renaming)
+    (dispatcher : Dispatcher) (function input : Term) (dispatching : dispatcher.Equivariant ρ) :
+    XRel ρ (Erlang.maps.«filtermap/2_marked» (m := Except Exception) dispatcher function input)
+      (Erlang.maps.«filtermap/2_marked» (m := Except Exception) dispatcher (function.rename ρ) (input.rename ρ)) := by
+  unfold Erlang.maps.«filtermap/2_marked» Term.Marked.unobservedM
+  simp only [List.any_cons, List.any_nil, Bool.or_false, hasPidOrRef_rename]
+  split
+  · exact x_error rfl
+  · rename_i clean
+    simp only [Bool.not_eq_true] at clean
+    rw [rename_of_unnamed clean]
+    unfold Erlang.maps.«filtermap/2»
+    cases function with
+    | function external module name arity captures =>
+      simp only [Term.rename_function]
+      by_cases two : arity = 2
+      · subst two
+        simp only [dispatch_except]
+        exact filterMap_x clean fun entry both =>
+          pure_two_x dispatching external module name captures both (filtermap_decides_x both.2)
+      · split <;> split <;> first | exact x_error rfl | (exfalso; simp_all)
+    | _ => exact x_error rfl
+
+public theorem _root_.Erlang.maps.«map/2_marked».equivariantResult (ρ : Renaming) (owner : PID)
+    (dispatcher : Dispatcher) (function input : Term) (dispatching : dispatcher.Equivariant ρ) :
+    Rel ρ owner (Erlang.maps.«map/2_marked» (m := @Result) dispatcher function input)
+      (Erlang.maps.«map/2_marked» (m := @Result) dispatcher (function.rename ρ) (input.rename ρ)) := by
+  unfold Erlang.maps.«map/2_marked» Term.Marked.unobservedM
+  simp only [List.any_cons, List.any_nil, Bool.or_false, hasPidOrRef_rename]
+  split
+  · exact rel_error rfl
+  · rename_i clean
+    simp only [Bool.not_eq_true] at clean
+    rw [rename_of_unnamed clean]
+    unfold Erlang.maps.«map/2»
+    cases function with
+    | function external module name arity captures =>
+      simp only [Term.rename_function]
+      by_cases two : arity = 2
+      · subst two
+        simp only [dispatch_result, map_eq_pure_bind]
+        exact filterMap_rel clean fun entry both =>
+          call_two_rel dispatching external module name captures both fun _ => rel_pure rfl
+      · split <;> split <;> first | exact rel_error rfl | (exfalso; simp_all)
+    | _ => exact rel_error rfl
+
+public theorem _root_.Erlang.maps.«map/2_marked».equivariantExcept (ρ : Renaming)
+    (dispatcher : Dispatcher) (function input : Term) (dispatching : dispatcher.Equivariant ρ) :
+    XRel ρ (Erlang.maps.«map/2_marked» (m := Except Exception) dispatcher function input)
+      (Erlang.maps.«map/2_marked» (m := Except Exception) dispatcher (function.rename ρ) (input.rename ρ)) := by
+  unfold Erlang.maps.«map/2_marked» Term.Marked.unobservedM
+  simp only [List.any_cons, List.any_nil, Bool.or_false, hasPidOrRef_rename]
+  split
+  · exact x_error rfl
+  · rename_i clean
+    simp only [Bool.not_eq_true] at clean
+    rw [rename_of_unnamed clean]
+    unfold Erlang.maps.«map/2»
+    cases function with
+    | function external module name arity captures =>
+      simp only [Term.rename_function]
+      by_cases two : arity = 2
+      · subst two
+        simp only [dispatch_except, map_eq_pure_bind]
+        exact filterMap_x clean fun entry both =>
+          pure_two_x dispatching external module name captures both fun _ => x_pure rfl
       · split <;> split <;> first | exact x_error rfl | (exfalso; simp_all)
     | _ => exact x_error rfl
 

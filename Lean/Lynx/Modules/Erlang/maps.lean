@@ -232,6 +232,56 @@ def «filter/2_marked» {m : Type → Type u} [Monad m] [MonadExceptOf Exception
     (dispatcher : Dispatcher) (predicate input : Term) : m Term :=
   Lynx.Term.Marked.unobservedM [input] fun _ => «filter/2» dispatcher predicate input
 
+/-- Keep the bindings for which `Fun(Key, Value)` returns `true`, and bind
+those for which it returns `{true, Value2}` to `Value2`. Maps are visited in
+the order `to_list/1` returns their bindings. -/
+def «filtermap/2» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
+    (dispatcher : Dispatcher) (function input : Term) : m Term :=
+  match function with
+  | .function _ _ _ 2 _ =>
+    Lynx.Maps.filterMap (fun entry => do
+      match ← Dispatch.dispatch dispatcher function #[entry.1, entry.2] with
+      | .atom "true" => pure (some entry.2)
+      | .tuple ⟨[.atom "true", value]⟩ => pure (some value)
+      | .atom "false" => pure none
+      | other => throw (.error (.tuple #[.atom "case_clause", other]))) input
+  | _ => throw (.error (.atom "badarg"))
+
+/-- `filtermap/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+def «filtermap/2_marked» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
+    (dispatcher : Dispatcher) (function input : Term) : m Term :=
+  Lynx.Term.Marked.unobservedM [input] fun _ => «filtermap/2» dispatcher function input
+
+/-- Bind each key to `Fun(Key, Value)`. Maps are visited in the order
+`to_list/1` returns their bindings. -/
+def «map/2» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
+    (dispatcher : Dispatcher) (function input : Term) : m Term :=
+  match function with
+  | .function _ _ _ 2 _ =>
+    Lynx.Maps.filterMap (fun entry => some <$> Dispatch.dispatch dispatcher function #[entry.1, entry.2]) input
+  | _ => throw (.error (.atom "badarg"))
+
+/-- `map/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+def «map/2_marked» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
+    (dispatcher : Dispatcher) (function input : Term) : m Term :=
+  Lynx.Term.Marked.unobservedM [input] fun _ => «map/2» dispatcher function input
+
+/-- Call `Fun(Key, Value)` on each binding, in the order `to_list/1` returns
+the bindings of a map. -/
+def «foreach/2» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
+    (dispatcher : Dispatcher) (function input : Term) : m Term :=
+  match function with
+  | .function _ _ _ 2 _ =>
+    Lynx.Maps.foldBindings (fun acc entry => do
+      let _ ← Dispatch.dispatch dispatcher function #[entry.1, entry.2]
+      pure acc) (.atom "ok") input
+  | _ => throw (.error (.atom "badarg"))
+
+/-- `foreach/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
+def «foreach/2_marked» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
+    (dispatcher : Dispatcher) (function input : Term) : m Term :=
+  Lynx.Term.Marked.unobservedM [input] fun _ => «foreach/2» dispatcher function input
+
 /-- Later pairs take precedence (`Term.mapPutAll`). -/
 def «from_list/1» (list : Term) : Except Exception Term :=
   match Term.pairList? list with
@@ -466,6 +516,42 @@ theorem filter_lookup (dispatcher : Dispatcher) (external : Bool) (module name :
         | some e => if keep e then some e.2 else none
         | none => none :=
   filterMap_lookup _ entries (fun e => if keep e then some e.2 else none) fun e member => by
+    simp only [Dispatch.dispatch, calls e member]
+    cases keep e <;> rfl
+
+/-- When the function returns `f Key Value` on each binding, it binds each key to that. -/
+theorem map_lookup (dispatcher : Dispatcher) (external : Bool) (module name : String)
+    (captures : Array Term)
+    (entries : List (Term × Term)) (f : Term × Term → Term)
+    (calls : ∀ entry ∈ Term.mapEntries entries,
+      dispatcher.pure (.function external module name 2 captures) #[entry.1, entry.2] = .ok (f entry)) :
+    ∃ out, («map/2» dispatcher (.function external module name 2 captures) (.map entries) :
+        Except Exception Term) = .ok (.map out) ∧
+      ∀ q, Term.mapLookup out q =
+        match (Term.mapEntries entries).find? (fun e => decide (Term.compareExact (Term.fuel q e.1) q e.1 = .eq)) with
+        | some e => some (f e)
+        | none => none :=
+  filterMap_lookup _ entries (fun e => some (f e)) fun e member => by
+    simp only [Dispatch.dispatch, calls e member]
+    rfl
+
+/-- When the function returns `{true, Value2}` for the bindings `keep` gives a
+`Value2` and `false` for the others, they are bound to it and the others dropped. -/
+theorem filtermap_lookup (dispatcher : Dispatcher) (external : Bool) (module name : String)
+    (captures : Array Term)
+    (entries : List (Term × Term)) (keep : Term × Term → Option Term)
+    (calls : ∀ entry ∈ Term.mapEntries entries,
+      dispatcher.pure (.function external module name 2 captures) #[entry.1, entry.2] =
+        .ok (match keep entry with
+          | some value => .tuple #[Term.true, value]
+          | none => Term.false)) :
+    ∃ out, («filtermap/2» dispatcher (.function external module name 2 captures) (.map entries) :
+        Except Exception Term) = .ok (.map out) ∧
+      ∀ q, Term.mapLookup out q =
+        match (Term.mapEntries entries).find? (fun e => decide (Term.compareExact (Term.fuel q e.1) q e.1 = .eq)) with
+        | some e => keep e
+        | none => none :=
+  filterMap_lookup _ entries keep fun e member => by
     simp only [Dispatch.dispatch, calls e member]
     cases keep e <;> rfl
 

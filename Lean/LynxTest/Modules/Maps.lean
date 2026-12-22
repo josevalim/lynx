@@ -232,6 +232,27 @@ private def combiners : Term.FunTable := [
       match arguments.toList with
       | [_, .integer n] => .ok (if 0 < n then Term.true else Term.false)
       | _ => .ok Term.false },
+  { module := "test", name := "double", arity := 2, entry := .pure fun _ arguments =>
+      match arguments.toList with
+      | [_, .integer n] => .ok (.integer (2 * n))
+      | _ => .error (.error (.atom "badarith")) },
+  -- `true` for 1, `{true, 10 * N}` for other positive N, `false` for 0, and
+  -- `N` itself for negative N.
+  { module := "test", name := "classify", arity := 2, entry := .pure fun _ arguments =>
+      match arguments.toList with
+      | [_, .integer n] =>
+        .ok (if n = 1 then Term.true else if 0 < n then .tuple #[Term.true, .integer (10 * n)]
+          else if n = 0 then Term.false else .integer n)
+      | _ => .ok Term.false },
+  { module := "test", name := "fail", arity := 2, entry := .pure fun _ _ => .error (.throw (.atom "called")) },
+  { module := "test", name := "wrap", arity := 2, entry := .pure fun _ arguments =>
+      match arguments.toList with
+      | [_, value] => .ok (.tuple #[.atom "ok", value])
+      | _ => .ok Term.false },
+  { module := "test", name := "tenfold", arity := 2, entry := .pure fun _ arguments =>
+      match arguments.toList with
+      | [_, .integer n] => .ok (if 0 < n then .tuple #[Term.true, .integer (10 * n)] else Term.false)
+      | _ => .ok Term.false },
   { module := "test", name := "sum", arity := 3, entry := .pure fun _ arguments =>
       match arguments.toList with
       | [_, .integer n, .integer acc] => .ok (.integer (n + acc))
@@ -341,6 +362,15 @@ theorem filter_positive (entries : List (Term × Term)) :
 
 private def table : Dispatcher := Dispatcher.ofTable combiners 0
 
+private def mapWith (name : String) : Term → Except Exception Term :=
+  Erlang.maps.«map/2» table (combine name 2)
+
+private def filtermapWith (name : String) : Term → Except Exception Term :=
+  Erlang.maps.«filtermap/2» table (combine name 2)
+
+private def foreachWith (name : String) : Term → Except Exception Term :=
+  Erlang.maps.«foreach/2» table (combine name 2)
+
 private def foldWith (name : String) : Term → Except Exception Term :=
   Erlang.maps.«fold/3» table (combine name 3) (.integer 0)
 
@@ -348,17 +378,90 @@ private def c : Term := .atom "c"
 
 /-- Iterators may chain `{Key, Value, Next}` tuples as OTP's `maps:next/1`
 returns them. A callback is called on each binding before an invalid `Next`
-raises `{badmap, Iterator}`, as on the BEAM (OTP 29). -/
+raises `{badmap, Iterator}`, as on the BEAM (OTP 29), and the bindings of an
+iterator are put in turn, so a later binding of a key takes precedence. -/
 theorem iterator_inputs :
+    mapWith "double" (.tuple #[a, one, .tuple #[b, two, .atom "none"]]) =
+      .ok (.map [(a, .integer 2), (b, .integer 4)]) ∧
+    mapWith "double" (.tuple #[a, one, .tuple #[a, two, .atom "none"]]) = .ok (.map [(a, .integer 4)]) ∧
+    mapWith "double" (.tuple #[a, one, .atom "bad"]) =
+      .error (.error (.tuple #[.atom "badmap", .tuple #[a, one, .atom "bad"]])) ∧
+    mapWith "fail" (.tuple #[a, one, .atom "bad"]) = .error (.throw (.atom "called")) ∧
     foldWith "sum" (.tuple #[a, one, .tuple #[b, two, Term.list [.tuple #[c, two]]]]) = .ok (.integer 5) ∧
     foldWith "sum" (.tuple #[a, one, .atom "bad"]) =
       .error (.error (.tuple #[.atom "badmap", .tuple #[a, one, .atom "bad"]])) ∧
-    foldWith "fail" (.tuple #[a, one, .atom "bad"]) = .error (.throw (.atom "called")) ∧
     Erlang.maps.«filter/2» table (combine "positive" 2) (.tuple #[a, one, .tuple #[b, .integer 0, .nil]]) =
       (.ok (.map [(a, one)]) : Except Exception Term) ∧
-    Erlang.maps.«filter/2» table (combine "positive" 2) (.tuple #[a, one, .atom "bad"]) =
-      (.error (.error (.tuple #[.atom "badmap", .tuple #[a, one, .atom "bad"]])) : Except Exception Term) := by
-  refine ⟨?_, rfl, ?_, ?_, rfl⟩ <;> rfl
+    foreachWith "fail" (.tuple #[a, one, .atom "bad"]) = .error (.throw (.atom "called")) ∧
+    foreachWith "double" (.tuple #[a, one, .atom "bad"]) =
+      .error (.error (.tuple #[.atom "badmap", .tuple #[a, one, .atom "bad"]])) := by
+  refine ⟨?_, ?_, rfl, ?_, ?_, rfl, ?_, ?_, rfl⟩ <;> rfl
+
+/-- `map/2`, `filtermap/2` and `foreach/2` check their function first, then
+their input, as on the BEAM. `filtermap/2` keeps a binding for `true`, binds a
+new value for `{true, Value}`, drops it for `false`, and raises `case_clause`
+for anything else. -/
+theorem callback_inputs :
+    mapWith "double" (.map []) = .ok (.map []) ∧
+    mapWith "double" (.atom "none") = .ok (.map []) ∧
+    mapWith "double" a = .error (.error (.tuple #[.atom "badmap", a])) ∧
+    Erlang.maps.«map/2» table (combine "sum" 3) a = (.error (.error (.atom "badarg")) : Except Exception Term) ∧
+    Erlang.maps.«filtermap/2» table one (.map []) = (.error (.error (.atom "badarg")) : Except Exception Term) ∧
+    Erlang.maps.«foreach/2» table one a = (.error (.error (.atom "badarg")) : Except Exception Term) ∧
+    filtermapWith "classify" (Term.list [.tuple #[a, one], .tuple #[b, two], .tuple #[c, .integer 0]]) =
+      .ok (.map [(a, one), (b, .integer 20)]) ∧
+    filtermapWith "classify" (Term.list [.tuple #[a, .integer (-1)]]) =
+      .error (.error (.tuple #[.atom "case_clause", .integer (-1)])) ∧
+    foreachWith "double" (Term.list [.tuple #[a, one], .tuple #[b, two]]) = .ok (.atom "ok") ∧
+    foreachWith "double" (.map []) = .ok (.atom "ok") := by
+  refine ⟨?_, rfl, rfl, rfl, rfl, rfl, ?_, rfl, rfl, ?_⟩ <;> first
+    | rfl
+    | simp [mapWith, foreachWith, Erlang.maps.«map/2», Erlang.maps.«foreach/2», Lynx.Maps.filterMap,
+        Lynx.Maps.foldBindings, combine, List.reduceOption]
+
+/-- `map/2` calls its function on the visible binding of a key alone, through an
+enumeration whose order is unspecified, and keeps keys apart by exact equality. -/
+theorem map_visible :
+    ∃ out, (Erlang.maps.«map/2» table (combine "wrap" 2) (.map [(a, one), (a, two), (.float floatOne, two)]) :
+        Except Exception Term) = .ok (.map out) ∧
+      Term.mapLookup out a = some (.tuple #[.atom "ok", one]) ∧
+      Term.mapLookup out one = none ∧
+      Term.mapLookup out (.float floatOne) = some (.tuple #[.atom "ok", two]) := by
+  obtain ⟨out, eq, lookup⟩ := Erlang.maps.map_lookup table false "test" "wrap" #[]
+    [(a, one), (a, two), (.float floatOne, two)] (fun e => .tuple #[.atom "ok", e.2]) (fun _ _ => rfl)
+  have found : ∀ q, Term.mapLookup out q =
+      (Term.mapLookup [(a, one), (a, two), (.float floatOne, two)] q).map fun v => .tuple #[.atom "ok", v] := by
+    intro q
+    rw [lookup q]
+    cases hit : (Term.mapEntries [(a, one), (a, two), (.float floatOne, two)]).find?
+        (fun e => decide (Term.compareExact (Term.fuel q e.1) q e.1 = .eq)) with
+    | none => rw [find_entries_none hit]; rfl
+    | some e => rw [(find_entries hit).2]; rfl
+  refine ⟨out, eq, ?_, ?_, ?_⟩ <;> rw [found] <;> simp [Term.mapLookup, a, one, two, floatOne]
+
+/-- `filtermap/2` binds the keys its function gives `{true, Value}` to `Value`,
+and drops those it gives `false`. -/
+theorem filtermap_tenfold (entries : List (Term × Term)) :
+    ∃ out, (Erlang.maps.«filtermap/2» table (combine "tenfold" 2) (.map entries) : Except Exception Term) =
+        .ok (.map out) ∧
+      ∀ q, Term.mapLookup out q = (Term.mapLookup entries q).bind fun
+        | .integer n => if 0 < n then some (.integer (10 * n)) else none
+        | _ => none := by
+  let keep : Term × Term → Option Term := fun e => match e.2 with
+    | .integer n => if 0 < n then some (.integer (10 * n)) else none
+    | _ => none
+  obtain ⟨out, eq, lookup⟩ := Erlang.maps.filtermap_lookup table false "test" "tenfold" #[] entries keep
+    (fun ⟨key, value⟩ _ => by
+      cases value with
+      | integer n =>
+        by_cases positive : 0 < n <;> simp [keep, positive, Term.true, Term.false, combiners, table,
+          Dispatcher.ofTable, Dispatcher.step, Dispatcher.lookup, Dispatcher.find]
+      | _ => rfl)
+  refine ⟨out, eq, fun q => ?_⟩
+  rw [lookup q]
+  cases hit : (Term.mapEntries entries).find? (fun e => decide (Term.compareExact (Term.fuel q e.1) q e.1 = .eq)) with
+  | none => rw [find_entries_none hit]; rfl
+  | some e => rw [(find_entries hit).2]; rfl
 
 end LynxTest.Modules.Maps
 

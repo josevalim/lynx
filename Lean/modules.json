@@ -36,6 +36,7 @@
   "new/0": {"pure": true},
   "merge_with/3": {"pure": false, "marked": true},
   "merge/2": {"pure": true},
+  "map/2": {"pure": false, "marked": true},
   "keys/1": {"pure": true, "marked": true},
   "iterator/1": {"pure": true, "marked": true},
   "is_key/2": {"pure": true},
@@ -43,8 +44,10 @@
   "get/2": {"pure": true},
   "from_list/1": {"pure": true},
   "from_keys/2": {"pure": true},
+  "foreach/2": {"pure": false, "marked": true},
   "fold/3": {"pure": false, "marked": true},
   "find/2": {"pure": true},
+  "filtermap/2": {"pure": false, "marked": true},
   "filter/2": {"pure": false, "marked": true}},
  "lists":
  {"usort/1": {"pure": true, "marked": true},

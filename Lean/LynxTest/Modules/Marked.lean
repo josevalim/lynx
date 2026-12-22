@@ -65,6 +65,9 @@ example : Erlang.erts_internal.«mc_iterator/1_marked» named = observes := rfl
 example : Erlang.erlang.«phash2/2_marked» ref (.integer 8) = observes := rfl
 example : Erlang.maps.«fold/3_marked» dispatcher function3 .nil named = observes := rfl
 example : Erlang.maps.«filter/2_marked» dispatcher function2 named = observes := rfl
+example : Erlang.maps.«filtermap/2_marked» dispatcher function2 named = observes := rfl
+example : Erlang.maps.«map/2_marked» dispatcher function2 named = observes := rfl
+example : Erlang.maps.«foreach/2_marked» dispatcher function2 named = observes := rfl
 example : Erlang.maps.«merge_with/3_marked» dispatcher function3 plain named = observes := rfl
 example : Erlang.maps.«intersect_with/3_marked» dispatcher function3 named plain = observes := rfl
 example : (Erlang.maps.«fold/3_marked» dispatcher function3 .nil plain : Except Exception Term) =
