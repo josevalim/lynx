@@ -323,11 +323,11 @@ def _root_.Lynx.Conversions.digitIn (base : Nat) (char : UInt8) : Option Nat :=
     else base
   if value < base then some value else none
 
-/-- An optionally signed integer in a base from bytes, as OTP reads the lists
-of `list_to_integer/1` and `list_to_integer/2` with more digits than fit a small
-integer. OTP 29 reads them in segments and wrongly accepts a segment that starts
-with a sign. This follows the fix that rejects them (erlang/otp#11946,
-erlang/otp#12225). -/
+/-- An optionally signed integer in a base from bytes, as OTP reads the binaries
+of `binary_to_integer/2`, and the lists of `list_to_integer/1` and
+`list_to_integer/2` with more digits than fit a small integer. OTP 29 reads them
+in segments and wrongly accepts a segment that starts with a sign. This follows
+the fix that rejects them (erlang/otp#11946, erlang/otp#12225). -/
 def _root_.Lynx.Conversions.integerTextIn (base : Nat) (bytes : List UInt8) : Option Int :=
   let (negative, digits) := splitSign bytes
   if digits.isEmpty then none
@@ -389,6 +389,18 @@ public def «list_to_integer/2» (value base : Term) : Except Exception Term :=
       | none => .error (.error (.atom "badarg"))
     else .error (.error (.atom "badarg"))
   | _ => .error (.error (.atom "badarg"))
+
+/-- An optionally signed integer in a base from 2 to 36, from a binary, with
+letter digits of either case. -/
+public def «binary_to_integer/2» (value base : Term) : Except Exception Term :=
+  match value, base with
+  | .bitstring bytes 0 _, .integer base =>
+    if 2 ≤ base ∧ base ≤ 36 then
+      match integerTextIn base.toNat bytes.toList with
+      | some value => .ok (.integer value)
+      | none => .error (.error (.atom "badarg"))
+    else .error (.error (.atom "badarg"))
+  | _, _ => .error (.error (.atom "badarg"))
 
 /-! The bytes of `ByteArray.toList`, defined by an index loop, are those of its array. -/
 

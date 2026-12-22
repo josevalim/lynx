@@ -293,12 +293,13 @@ theorem convert_time_unit_platform :
       .error (Exception.exhaustedBy "the native and perf_counter time units are not modeled") := by
   refine ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-/-! `list_to_integer/1`, `binary_to_integer/1`, `integer_to_binary/2`, `iolist_size/1`,
-`list_to_bitstring/1` and `list_to_binary/1`, checked against Erlang/OTP 29.1.2 on a
-64-bit system, except for two OTP bugs where the cases expect `badarg`: OTP accepts a
-sign at the start of each 17-byte segment of a long number (erlang/otp#11946, fixed by
-erlang/otp#12225), and `list_to_integer/1` reads the low byte of each small integer, so
-`[305]` reads as `1` (erlang/otp#12340). -/
+/-! `list_to_integer/1`, `binary_to_integer/1`, `binary_to_integer/2`, `integer_to_binary/2`,
+`iolist_size/1`, `list_to_bitstring/1` and `list_to_binary/1`, checked against Erlang/OTP
+29.1.2 on a 64-bit system, except for two OTP bugs where the cases expect `badarg`: OTP
+accepts a sign at the start of each segment after the first of a long number, which
+holds 17 bytes in base 10 (erlang/otp#11946, fixed by erlang/otp#12225), and
+`list_to_integer/1` reads the low byte of each small integer, so `[305]` reads as `1`
+(erlang/otp#12340). -/
 
 private meta def codes (values : List Int) (tail : Term) : Term :=
   values.foldr (fun value rest => .cons (.integer value) rest) tail
@@ -394,6 +395,43 @@ private meta def binaryIntegerCases : List (Term × String) := [
   ((bits [45,49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54,55,45,49,50,51,52,53,54,55,56,57,48,49,50,51,52,53,54] 0), "badarg")]
 #guard binaryIntegerCases.all fun (input, expected) =>
   erlang (Erlang.erlang.«binary_to_integer/1» input) == expected
+
+private meta def binaryIntegerBaseCases : List ((Term × Term) × String) := [
+  ((binary "3FF", .integer 16), "1023"),
+  ((binary "-3fF", .integer 16), "-1023"),
+  ((binary "+101", .integer 2), "5"),
+  ((binary "102", .integer 2), "badarg"),
+  ((binary "zZ", .integer 36), "1295"),
+  ((binary "Z", .integer 35), "badarg"),
+  ((binary "g", .integer 16), "badarg"),
+  ((binary "G", .integer 17), "16"),
+  ((binary ":", .integer 11), "badarg"),
+  ((binary "@", .integer 11), "badarg"),
+  ((binary "[", .integer 36), "badarg"),
+  ((binary "`", .integer 36), "badarg"),
+  ((binary "{", .integer 36), "badarg"),
+  ((binary "", .integer 10), "badarg"),
+  ((binary "-", .integer 16), "badarg"),
+  ((binary "-0", .integer 8), "0"),
+  ((binary "000", .integer 3), "0"),
+  ((binary "+-1", .integer 10), "badarg"),
+  ((binary " 1", .integer 10), "badarg"),
+  ((binary "0x10", .integer 16), "badarg"),
+  ((binary "111111111111111111111111111111111111111111111111111111111111", .integer 2),
+    "1152921504606846975"),
+  ((binary "-zzzzzzzzzzzz", .integer 36), "-4738381338321616895"),
+  ((binary "0000000000000000000000000000000000000000000000000001", .integer 7), "1"),
+  ((binary "123456789abcdefABCDEF0123456789", .integer 16), "1512366075204170941347410564067190665"),
+  ((binary "123456789abcdef0123+456789abcdef0", .integer 16), "badarg"),
+  ((binary "10", .integer 1), "badarg"),
+  ((binary "10", .integer 37), "badarg"),
+  ((binary "10", .integer 18446744073709551616), "badarg"),
+  ((binary "10", .atom "a"), "badarg"),
+  ((bits [49, 32] 3, .integer 10), "badarg"),
+  ((codes [49, 50] .nil, .integer 10), "badarg"),
+  ((.integer 12, .integer 10), "badarg")]
+#guard binaryIntegerBaseCases.all fun ((input, base), expected) =>
+  erlang (Erlang.erlang.«binary_to_integer/2» input base) == expected
 
 private meta def radixCases : List ((Term × Term) × String) := [
   (((.integer (255)), (.integer (16))), "<<70,70>>"),
