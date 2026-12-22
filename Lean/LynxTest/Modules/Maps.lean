@@ -149,7 +149,7 @@ theorem fold_inputs :
     fold folder one one = .error (.error (.tuple #[.atom "badmap", one])) ∧
     fold (.function false "test" "fold" 2 #[]) one (Term.map []) = .error (.error (.atom "badarg")) := by
   refine ⟨?_, rfl, rfl, rfl, rfl⟩
-  simp [fold, Erlang.maps.«fold/3», folder]
+  simp [fold, Erlang.maps.«fold/3», Lynx.Maps.foldBindings, folder]
 
 /-- Iterators list the visible bindings as `to_list/1` does, and each step
 returns the remaining bindings. -/
@@ -231,7 +231,11 @@ private def combiners : Term.FunTable := [
   { module := "test", name := "positive", arity := 2, entry := .pure fun _ arguments =>
       match arguments.toList with
       | [_, .integer n] => .ok (if 0 < n then Term.true else Term.false)
-      | _ => .ok Term.false }]
+      | _ => .ok Term.false },
+  { module := "test", name := "sum", arity := 3, entry := .pure fun _ arguments =>
+      match arguments.toList with
+      | [_, .integer n, .integer acc] => .ok (.integer (n + acc))
+      | _ => .error (.error (.atom "badarith")) }]
 
 private def combine (name : String) (arity : Nat) : Term := .function false "test" name arity #[]
 
@@ -334,6 +338,27 @@ theorem filter_positive (entries : List (Term × Term)) :
   | some e =>
     rw [(find_entries hit).2]
     simp only [keep, Option.filter]
+
+private def table : Dispatcher := Dispatcher.ofTable combiners 0
+
+private def foldWith (name : String) : Term → Except Exception Term :=
+  Erlang.maps.«fold/3» table (combine name 3) (.integer 0)
+
+private def c : Term := .atom "c"
+
+/-- Iterators may chain `{Key, Value, Next}` tuples as OTP's `maps:next/1`
+returns them. A callback is called on each binding before an invalid `Next`
+raises `{badmap, Iterator}`, as on the BEAM (OTP 29). -/
+theorem iterator_inputs :
+    foldWith "sum" (.tuple #[a, one, .tuple #[b, two, Term.list [.tuple #[c, two]]]]) = .ok (.integer 5) ∧
+    foldWith "sum" (.tuple #[a, one, .atom "bad"]) =
+      .error (.error (.tuple #[.atom "badmap", .tuple #[a, one, .atom "bad"]])) ∧
+    foldWith "fail" (.tuple #[a, one, .atom "bad"]) = .error (.throw (.atom "called")) ∧
+    Erlang.maps.«filter/2» table (combine "positive" 2) (.tuple #[a, one, .tuple #[b, .integer 0, .nil]]) =
+      (.ok (.map [(a, one)]) : Except Exception Term) ∧
+    Erlang.maps.«filter/2» table (combine "positive" 2) (.tuple #[a, one, .atom "bad"]) =
+      (.error (.error (.tuple #[.atom "badmap", .tuple #[a, one, .atom "bad"]])) : Except Exception Term) := by
+  refine ⟨?_, rfl, ?_, ?_, rfl⟩ <;> rfl
 
 end LynxTest.Modules.Maps
 

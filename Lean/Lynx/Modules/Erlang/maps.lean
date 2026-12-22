@@ -5,6 +5,52 @@ public import Lynx.Term.Marked
 
 @[expose] public section
 
+namespace Lynx.Maps
+
+/-- The bindings an iterator yields, in order, up to the first part that is
+not an iterator, and whether the whole iterator is valid. It is walked one
+binding at a time, as `next/1` and OTP's `try_next` do, so callbacks are called
+on the bindings before an invalid part raises. -/
+def iteratorPairs : Term → List (Term × Term) × Bool
+  | .atom "none" | .nil => ([], true)
+  | .tuple ⟨[key, value, next]⟩ | .cons (.tuple ⟨[key, value]⟩) next =>
+    let (pairs, valid) := iteratorPairs next
+    ((key, value) :: pairs, valid)
+  | _ => ([], false)
+
+/-- Fold `step` over the bindings of a map or iterator, as `maps:fold/3` and
+`maps:foreach/2` do. An invalid iterator raises `{badmap, Input}` once the
+bindings before it are folded. -/
+def foldBindings {m : Type → Type u} [Monad m] [MonadExceptOf Exception m]
+    (step : Term → Term × Term → m Term) (init input : Term) : m Term :=
+  match input with
+  | .map entries => (Term.mapEntries entries).foldlM step init
+  | _ => do
+    let walked := iteratorPairs input
+    let acc ← walked.1.foldlM step init
+    if walked.2 then pure acc else throw (.error (.tuple #[.atom "badmap", input]))
+
+/-- The map from the bindings of a map or iterator to the values `step` gives,
+without those it gives none, as `maps:filter/2`, `maps:filtermap/2` and
+`maps:map/2` build it. An invalid iterator raises `{badmap, Input}` once
+`step` is called on the bindings before it. -/
+def filterMap {m : Type → Type u} [Monad m] [MonadExceptOf Exception m]
+    (step : Term × Term → m (Option Term)) (input : Term) : m Term :=
+  let kept (pairs : List (Term × Term)) : m (List (Term × Term)) := do
+    let kept ← pairs.mapM fun entry => do pure ((← step entry).map (entry.1, ·))
+    pure kept.reduceOption
+  match input with
+  | .map entries => do pure (.map (← kept (Term.mapEntries entries)))
+  | _ => do
+    let walked := iteratorPairs input
+    let kept ← kept walked.1
+    -- The bindings of an iterator are put in turn, as OTP builds the result
+    -- with `maps:from_list/1`.
+    if walked.2 then pure (.map (Term.mapPutAll [] kept))
+    else throw (.error (.tuple #[.atom "badmap", input]))
+
+end Lynx.Maps
+
 namespace Erlang.maps
 open Lynx
 
@@ -43,25 +89,14 @@ def «to_list/1» : Term → Except Exception Term
 def «to_list/1_marked» (input : Term) : Except Exception Term :=
   Lynx.Term.Marked.unobserved [input] fun _ => «to_list/1» input
 
-/-- Fold over the visible bindings in the order `to_list/1` returns them.
-Iterators fold over their remaining bindings. -/
+/-- Fold over the bindings of a map or iterator. Maps fold over their
+visible bindings in the order `to_list/1` returns them. -/
 def «fold/3» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
     (dispatcher : Dispatcher) (function init input : Term) : m Term :=
-  let fold (pairs : List (Term × Term)) :=
-    pairs.foldlM (fun acc entry => Dispatch.dispatch dispatcher function #[entry.1, entry.2, acc]) init
   match function with
   | .function _ _ _ 3 _ =>
-    match input with
-    | .map entries => fold (Term.mapEntries entries)
-    | .atom "none" => pure init
-    | .tuple ⟨[key, value, rest]⟩ =>
-      match Term.pairList? rest with
-      | some pairs => fold ((key, value) :: pairs)
-      | none => throw (.error (.atom "badarg"))
-    | input =>
-      match Term.pairList? input with
-      | some pairs => fold pairs
-      | none => throw (.error (.tuple #[.atom "badmap", input]))
+    Lynx.Maps.foldBindings (fun acc entry => Dispatch.dispatch dispatcher function #[entry.1, entry.2, acc])
+      init input
   | _ => throw (.error (.atom "badarg"))
 
 /-- `fold/3`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
@@ -179,34 +214,17 @@ def «intersect_with/3_marked» {m : Type → Type u} [Monad m] [MonadExceptOf E
     (dispatcher : Dispatcher) (combiner left right : Term) : m Term :=
   Lynx.Term.Marked.unobservedM [left, right] fun _ => «intersect_with/3» dispatcher combiner left right
 
-/-- Keep the bindings for which `Pred(Key, Value)` returns `true`. Maps and the
-iterators of `iterator/1` are filtered in the order `to_list/1` returns them. -/
+/-- Keep the bindings for which `Pred(Key, Value)` returns `true`. Maps are
+filtered in the order `to_list/1` returns their bindings. -/
 def «filter/2» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
     (dispatcher : Dispatcher) (predicate input : Term) : m Term :=
-  let kept (pairs : List (Term × Term)) : m (List (Term × Term)) := do
-    let kept ← pairs.mapM fun entry => do
-      match ← Dispatch.dispatch dispatcher predicate #[entry.1, entry.2] with
-      | .atom "true" => pure (some entry)
-      | .atom "false" => pure none
-      | other => throw (.error (.tuple #[.atom "case_clause", other]))
-    pure kept.reduceOption
-  -- The bindings of a map are distinct; those of an iterator are put in turn,
-  -- as OTP builds the result with `maps:from_list/1`.
-  let keep (pairs : List (Term × Term)) : m Term := do
-    pure (.map (Term.mapPutAll [] (← kept pairs)))
   match predicate with
   | .function _ _ _ 2 _ =>
-    match input with
-    | .map entries => do pure (.map (← kept (Term.mapEntries entries)))
-    | .atom "none" => pure (.map [])
-    | .tuple ⟨[key, value, rest]⟩ =>
-      match Term.pairList? rest with
-      | some pairs => keep ((key, value) :: pairs)
-      | none => throw (.error (.tuple #[.atom "badmap", input]))
-    | input =>
-      match Term.pairList? input with
-      | some pairs => keep pairs
-      | none => throw (.error (.tuple #[.atom "badmap", input]))
+    Lynx.Maps.filterMap (fun entry => do
+      match ← Dispatch.dispatch dispatcher predicate #[entry.1, entry.2] with
+      | .atom "true" => pure (some entry.2)
+      | .atom "false" => pure none
+      | other => throw (.error (.tuple #[.atom "case_clause", other]))) input
   | _ => throw (.error (.atom "badarg"))
 
 /-- `filter/2`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
@@ -419,6 +437,21 @@ theorem intersect_with_lookup (dispatcher : Dispatcher) (external : Bool) (modul
   rw [run]
   rfl
 
+/-- When `step` gives `F` on each binding of a map, its result binds the keys
+`F` gives a value. -/
+private theorem filterMap_lookup (step : Term × Term → Except Exception (Option Term))
+    (entries : List (Term × Term)) (F : Term × Term → Option Term)
+    (steps : ∀ entry ∈ Term.mapEntries entries, step entry = .ok (F entry)) :
+    ∃ out, Lynx.Maps.filterMap step (.map entries) = .ok (.map out) ∧
+      ∀ q, Term.mapLookup out q =
+        match (Term.mapEntries entries).find? (fun e => decide (Term.compareExact (Term.fuel q e.1) q e.1 = .eq)) with
+        | some e => F e
+        | none => none := by
+  refine ⟨_, ?_, fun q => lookup_reduceOption _ (Term.mapEntries_distinct entries) F q⟩
+  simp only [Lynx.Maps.filterMap]
+  rw [mapM_ok _ (fun e => (F e).map fun v => (e.1, v)) _ fun e member => by simp [steps e member]]
+  rfl
+
 /-- When the predicate decides each binding by `keep`, the bindings it keeps remain. -/
 theorem filter_lookup (dispatcher : Dispatcher) (external : Bool) (module name : String)
     (captures : Array Term)
@@ -431,14 +464,10 @@ theorem filter_lookup (dispatcher : Dispatcher) (external : Bool) (module name :
       ∀ q, Term.mapLookup out q =
         match (Term.mapEntries entries).find? (fun e => decide (Term.compareExact (Term.fuel q e.1) q e.1 = .eq)) with
         | some e => if keep e then some e.2 else none
-        | none => none := by
-  let F : Term × Term → Option Term := fun e => if keep e then some e.2 else none
-  refine ⟨_, ?_, fun q => lookup_reduceOption _ (Term.mapEntries_distinct entries) F q⟩
-  simp only [«filter/2», Dispatch.dispatch]
-  rw [mapM_ok _ (fun e => (F e).map fun v => (e.1, v)) _ ?all]
-  · rfl
-  · intro e me
-    cases hk : keep e <;> simp [calls e me, hk, F, Term.true, Term.false]
+        | none => none :=
+  filterMap_lookup _ entries (fun e => if keep e then some e.2 else none) fun e member => by
+    simp only [Dispatch.dispatch, calls e member]
+    cases keep e <;> rfl
 
 end Erlang.maps
 
