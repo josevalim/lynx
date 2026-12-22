@@ -383,7 +383,7 @@ private def elaborateFile (env : Lean.Environment) (file : String) (map : FileMa
 structure DecodedFile where
   fileName : String
   moduleName : String
-  imports : Array String
+  imports : Array Name
   fileMap : FileMap
   commands : Array (TSyntax `command)
   /-- For each command, the definition bounded by the call depth to use when Lean
@@ -476,8 +476,7 @@ private def sourceMap (entry : Json) : FileMap :=
   FileMap.ofString (String.intercalate "\n" (List.replicate lines line))
 
 /-- Resolve runtime modules consistently before decoding and importing a file. -/
-private def inputImports (files : Array Json) (entry : Json) (env : Lean.Environment) :
-    Except String (Array String) := do
+private def inputImports (files : Array Json) (entry : Json) : Except String (Array String) := do
   let moduleName ← str entry "module"
   let imports ← (← arr entry "imports").mapM fun j => do
     let name ← j.getStr?
@@ -485,8 +484,8 @@ private def inputImports (files : Array Json) (entry : Json) (env : Lean.Environ
         (name == moduleName || !files.any (fun file => (str file "module").toOption == some name)) then
       "Lynx.Modules." ++ name
       else name
-    let id ← (identifier name).run env |>.run' {}
-    return id.getId.toString
+    discard <| moduleNameOf name
+    return name
   -- Proofs of equivariance use the built-ins' lemmas.
   if (field entry "equivariant").toOption == some (.bool true) then
     return (imports.push "Lynx.Equivariant.Builtins").push "Lynx.Equivariant.Servers"
@@ -556,8 +555,8 @@ private def decodeFile (files : Array Json) (entry : Json) (env : Lean.Environme
           unless ["apply", "sequential", "concurrent"].contains level do
             throw "dispatcher_purity must be apply, sequential, or concurrent"
           pure (some level)
-      let namespaceId ← (identifier moduleName).run env |>.run' {}
-      let imports ← inputImports files entry env
+      let namespaceId := mkIdent (← moduleNameOf moduleName)
+      let imports ← (← inputImports files entry).mapM moduleNameOf
       let contents ← arr entry "contents"
       -- Calls embed pure callees in other computations, so collect every purity first.
       let mut purities : Std.HashMap String String := {}
@@ -613,7 +612,7 @@ private def decodeFile (files : Array Json) (entry : Json) (env : Lean.Environme
       let start := Unhygienic.run `(namespace $namespaceId)
       let stop := Unhygienic.run `(end $namespaceId)
       let prefixSize := 1 + options.size + 1
-      pure (namespaceId.getId.toString, imports,
+      pure (moduleName, imports,
         #[visibility] ++ options ++ #[start] ++ sectionCommands ++ #[stop], state,
         Array.replicate prefixSize none ++ alternatives ++
           Array.replicate (sectionCommands.size - alternatives.size + 1) none)
@@ -664,7 +663,7 @@ private def renderSource (file : DecodedFile) (source : String) : IO String := d
   let (header, _, _) ← Parser.parseHeader input
   let header : Elab.HeaderSyntax := header
   let declared := (header.imports (includeInit := false)).map fun (declared : Import) => declared.module.toString
-  let added := renderedRuntime ++ file.imports.toList.map ("public import ", ·)
+  let added := renderedRuntime ++ file.imports.toList.map (("public import ", toString ·))
   let imports := added.filter (!declared.contains ·.2) |>.map fun (keyword, name) => keyword ++ name
   let stop := header.raw.getTailPos?.getD 0
   return String.Pos.Raw.extract source 0 stop ++ String.join (imports.map ("\n" ++ ·)) ++
@@ -680,10 +679,10 @@ private def renderFile (file : DecodedFile) (env : Lean.Environment) : IO String
         ((← PrettyPrinter.ppCommand cmd).pretty 100)
     -- Exposed definitions and public law types mention imported operations,
     -- as do the laws of a module without definitions, in its `_laws` file.
-    let imports := file.imports.toList.map ("public import " ++ ·)
+    let imports := file.imports.toList.map (s!"public import {·}")
     -- Laws also import their dependencies for evaluation, see `lawImports`.
     let imports := if file.theorems.isEmpty then imports else
-      imports ++ file.imports.toList.map ("meta import " ++ ·)
+      imports ++ file.imports.toList.map (s!"meta import {·}")
     -- The runner elaborates every file with its elaborators and simplification procedures.
     let runtime := renderedRuntime.map fun (keyword, name) => keyword ++ name
     return "module\n\n" ++ String.intercalate "\n" (runtime ++ imports) ++
@@ -972,13 +971,11 @@ private def unimportable (entry : Json) (error : IO.Error) : Verified :=
 /-- A module a prelude or postlude file imports that is neither a module of the request nor
 on the search path, such as a module of a directory the request does not list. Only looked
 up once importing the file failed. -/
-private def unlistedImport (files : Array Json) (entry : Json) (runtime : Runtime) :
-    IO (Option Name) := do
+private def unlistedImport (files : Array Json) (entry : Json) : IO (Option Name) := do
   let searchPath ← searchPathRef.get
-  -- Names that do not parse fail their own files, so they are skipped here.
+  -- Invalid module names fail their own files, so they are skipped here.
   let modules := files.filterMap fun file => do
-    let name ← (str file "module").toOption
-    return (← ((identifier name).run runtime.env |>.run' {}).toOption).getId
+    (moduleNameOf (← (str file "module").toOption)).toOption
   for declared in ← sourceImports entry do
     unless modules.contains declared.module ||
         (← searchPath.findModuleWithExt "olean" declared.module).isSome do
@@ -1010,12 +1007,12 @@ private structure Prepared where
   diagnostics : Array Json
 
 /-- Resolve a file's imports against the results of the files it imports. -/
-private def prepareFile (files : Array Json) (entry : Json) (runtime : Runtime)
+private def prepareFile (files : Array Json) (entry : Json)
     (imported : Array (String × Verified)) : IO Prepared := do
   let started ← IO.monoMsNow
   let moduleString ← IO.ofExcept (str entry "module")
   let origin ← IO.ofExcept (str entry "file")
-  let names ← IO.ofExcept (inputImports files entry runtime.env)
+  let names ← IO.ofExcept (inputImports files entry)
   let artifacts : NameMap System.FilePath := imported.foldl (init := {}) fun artifacts (_, verified) =>
     verified.artifacts.foldl (init := artifacts) fun artifacts name paths => artifacts.insert name paths
   let mut imports := runtimeImports
@@ -1026,8 +1023,7 @@ private def prepareFile (files : Array Json) (entry : Json) (runtime : Runtime)
   let mut missingImport := false
   let mut diagnostics := #[]
   for name in names do
-    let moduleName ← IO.ofExcept <| (identifier name).run runtime.env |>.run' {}
-    let moduleName := moduleName.getId
+    let moduleName ← IO.ofExcept (moduleNameOf name)
     if files.any (fun other => (str other "module").toOption == some name) &&
         !imported.any (fun (module, verified) => module == name && verified.module?.isSome) then
       missingImport := true
@@ -1043,14 +1039,13 @@ private def prepareFile (files : Array Json) (entry : Json) (runtime : Runtime)
 
 /-- A file found in the cache needs neither importing nor decoding: its key covers its
 entry and the keys of the files it imports. -/
-private def cachedFile (entry : Json) (runtime : Runtime) (cacheDirectory : System.FilePath)
+private def cachedFile (entry : Json) (cacheDirectory : System.FilePath)
     (checkSource exporting : Bool) (prepared : Prepared) : IO (Option Verified) := do
   if prepared.missingImport || checkSource || exporting then return none
   let some key := (str entry "cache_key").toOption | return none
   let some saved ← cachedDiagnostics (cacheDirectory / key) | return none
-  let namespaceId ← IO.ofExcept <| (identifier prepared.moduleString).run runtime.env |>.run' {}
-  let moduleName := namespaceId.getId.toString
-  let mainModule := (← IO.ofExcept <| (identifier moduleName).run runtime.env |>.run' {}).getId
+  let moduleName := prepared.moduleString
+  let mainModule ← IO.ofExcept (moduleNameOf moduleName)
   return some {
     report := Json.mkObj [
       ("status", toJson "ok"), ("file", toJson prepared.origin), ("module", toJson moduleName),
@@ -1066,8 +1061,8 @@ of the process. -/
 private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSyntax `command))
     (runtime : Runtime) (cacheDirectory temporary : System.FilePath) (checkSource exporting : Bool)
     (imported : Array (String × Verified)) : IO Verified := do
-  let prepared ← prepareFile files entry runtime imported
-  if let some verified ← cachedFile entry runtime cacheDirectory checkSource exporting prepared then
+  let prepared ← prepareFile files entry imported
+  if let some verified ← cachedFile entry cacheDirectory checkSource exporting prepared then
     return verified
   let started := prepared.started
   let imports := prepared.imports
@@ -1085,13 +1080,13 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
     catch error =>
       -- Lean reports a missing module against its search path, which never holds the
       -- request's directories, so the runner names the import that is in neither.
-      let some module ← unlistedImport files entry runtime | return unimportable entry error
+      let some module ← unlistedImport files entry | return unimportable entry error
       return unimportable entry (IO.userError
         s!"import '{module}' is not a module of the listed prelude and postlude directories, nor of Lynx or Lean")
   let importElapsed := (← IO.monoMsNow) - importStarted
   let mut file ← decodeFile files entry env options
   let mut source ← renderFile file env
-  let sourceModule ← IO.ofExcept <| (identifier file.moduleName).run runtime.env |>.run' {}
+  let sourceModule ← IO.ofExcept (moduleNameOf file.moduleName)
   let mut fileFailed := !file.proofDiagnostics.isEmpty
   let mut module? := none
   diagnostics := diagnostics ++ parsingDiagnostics file
@@ -1108,8 +1103,7 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
       fileFailed := true
       diagnostics := diagnostics.push (diagnostic file.fileName file.moduleName "error" message)
   unless missingImport do
-    let moduleName ← IO.ofExcept <| (identifier file.moduleName).run runtime.env |>.run' {}
-    let mainModule := moduleName.getId
+    let mainModule ← IO.ofExcept (moduleNameOf file.moduleName)
     let key := file.cacheKey
     let directory := key.map (cacheDirectory / ·) |>.getD (temporary / toString (hash mainModule))
     if let some saved ← if fileFailed || key.isNone then pure none else cachedDiagnostics directory then
@@ -1139,10 +1133,10 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
       unless fileFailed do
         let audit : CoreM (Array Json) := do
           let mut errors := #[]
-          let namespaceId ← IO.ofExcept <| (identifier file.moduleName).run (← getEnv) |>.run' {}
+          let namespaceId ← IO.ofExcept (moduleNameOf file.moduleName)
           for (name, info) in file.theorems do
             let native := file.nativeTheorems.contains name
-            for axiomName in ← collectAxioms (namespaceId.getId ++ name) do
+            for axiomName in ← collectAxioms (namespaceId ++ name) do
               unless #[``propext, ``Classical.choice, ``Quot.sound].contains axiomName ||
                   native && (← nativeAxiom axiomName) do
                 let hint := if !native && (← nativeAxiom axiomName) then
@@ -1180,7 +1174,7 @@ private def verifyFile (files : Array Json) (entry : Json) (options : Array (TSy
       ("time_ms", toJson elapsed), ("import_ms", toJson importElapsed),
       ("cached", toJson cacheHit), ("theorems", .arr theorems),
       ("diagnostics", .arr diagnostics)]
-    source? := some (sourceModule.getId, source), module?, artifacts }
+    source? := some (sourceModule, source), module?, artifacts }
 
 /-- Render a file found in the cache, importing what it imports, unless its artifacts
 were since removed. -/
@@ -1194,8 +1188,8 @@ private def renderCached (files : Array Json) (entry : Json) (options : Array (T
       | some key => cachedBounded (cacheDirectory / key)
       | none => pure #[]
     let source ← renderFile { file with bounded } env
-    let module ← IO.ofExcept <| (identifier file.moduleName).run runtime.env |>.run' {}
-    return some (module.getId, source)
+    let module ← IO.ofExcept (moduleNameOf file.moduleName)
+    return some (module, source)
   catch _ => return none
 
 /-- Carry out a worker's request: verify or render its `entry`, given the modules of every
@@ -1281,7 +1275,7 @@ private def runWorker (workers : Std.Semaphore) (file : String) (request : Json)
 verified, in a worker process of its own unless it is found in the cache, so files that do
 not import each other verify in parallel, and reports are emitted in the order of the
 files. -/
-private def verify (files : Array Json) (options : Json) (runtime : Runtime)
+private def verify (files : Array Json) (options : Json)
     (cacheDirectory : System.FilePath) (export? : Option System.FilePath)
     (debug? : Option Debug) (checkSource : Bool) (emit : Json → IO Unit) : IO Unit := do
   IO.FS.withTempDir fun temporary => do
@@ -1297,14 +1291,14 @@ private def verify (files : Array Json) (options : Json) (runtime : Runtime)
         ((shared.setObjVal! "command" (toJson command)).setObjVal! "entry" entry)
     let mut tasks : Array (String × Task (Except IO.Error Verified)) := #[]
     for entry in files do
-      let names ← IO.ofExcept (inputImports files entry runtime.env)
+      let names ← IO.ofExcept (inputImports files entry)
       let dependencies := tasks.filter fun (module, _) => names.contains module
       let task ← IO.mapTasks (prio := .dedicated) (tasks := dependencies.toList.map (·.2))
         fun results => do
           let imported ← (dependencies.zip results.toArray).mapM fun ((module, _), result) =>
             return (module, ← IO.ofExcept result)
-          let prepared ← prepareFile files entry runtime imported
-          if let some verified ← cachedFile entry runtime cacheDirectory checkSource export?.isSome prepared then
+          let prepared ← prepareFile files entry imported
+          if let some verified ← cachedFile entry cacheDirectory checkSource export?.isSome prepared then
             return verified
           -- Workers need only what the files it imports give the files importing them.
           let imported := imported.map fun (module, verified) =>
@@ -1421,8 +1415,7 @@ those it imports. Translated files import every prelude and laws every postlude.
 private def requestFiles (j : Json) (env : Lean.Environment)
     (preludes postludes : Array SourceModule) : IO (Array Json) := do
   let files ← IO.ofExcept (arr j "files")
-  let moduleId (name : String) : IO Name := do
-    return (← IO.ofExcept <| (identifier name).run env |>.run' {}).getId
+  let moduleId (name : String) : IO Name := IO.ofExcept (moduleNameOf name)
   let mut known : NameSet := {}
   for file in files do
     if (field file "cache_key").isOk then
@@ -1448,10 +1441,11 @@ private def requestFiles (j : Json) (env : Lean.Environment)
         throw (IO.userError s!"{module.path}: laws verify last, so postludes cannot import {imported}")
   let entries (modules : Array SourceModule) : Array Json :=
     modules.map fun module => Json.mkObj [
-      ("file", toJson module.path.toString), ("module", toJson module.name.toString),
-      ("imports", toJson ((module.imports.filter known.contains).map (·.toString))),
+      ("file", toJson module.path.toString), ("module", toJson (module.name.toString false)),
+      ("imports", toJson ((module.imports.filter known.contains).map (·.toString false))),
       ("contents", Json.arr #[]), ("source", toJson module.source)]
-  let names (modules : Array SourceModule) := modules.map (toJson ·.name.toString)
+  -- Modules are named as the translator names them, unescaped.
+  let names (modules : Array SourceModule) := modules.map (toJson <| ·.name.toString false)
   let importing (file : Json) (modules : Array SourceModule) : Json :=
     file.setObjVal! "imports" (.arr (names modules ++ ((arr file "imports").toOption.getD #[])))
   let mut translations := #[]
@@ -1524,7 +1518,7 @@ private def runFiles (j : Json) (cache : IO.Ref (Option Runtime)) (emit : Json �
       | some directory => pure (withCacheKeys files,
           directory / s!"lean-{Lean.versionString}-{← runtimeFingerprint}{optionKey}")
       | none => pure (files, ".")
-    verify files (j.getObjValD "options") runtime directory export? debug? checkSource emit
+    verify files (j.getObjValD "options") directory export? debug? checkSource emit
 
 private def run (request : String) (cache : IO.Ref (Option Runtime)) (emit : Json → IO Unit) : IO Unit := do
   try

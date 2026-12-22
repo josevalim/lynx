@@ -7,7 +7,7 @@ public import Lynx.Modules.Erlang.lists
 
 @[expose] public section
 
-namespace Erlang.higher_order
+namespace Erlang.«higher@order»
 
 section
 
@@ -40,10 +40,10 @@ def «map_returns_list_requires/2» (_0 : Lynx.Term) (_1 : Lynx.Term) :
   Lynx.Except.andAlso («proper_list/1» _0) do
     let _8 ←
       pure
-          (Lynx.Term.function Bool.false "higher_order" "-map_returns_list_requires/2-fun-1-" 1 #[])
+          (Lynx.Term.function Bool.false "higher@order" "-map_returns_list_requires/2-fun-1-" 1 #[])
     let _5 ←
       pure
-          (Lynx.Term.function Bool.false "higher_order" "-map_returns_list_requires/2-fun-0-" 1 #[])
+          (Lynx.Term.function Bool.false "higher@order" "-map_returns_list_requires/2-fun-0-" 1 #[])
     Erlang.lists.«member/2» _1 (Lynx.Term.list [_8, _5])
 
 def «map_returns_list_ensures/2» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.Term)
@@ -53,4 +53,4 @@ def «map_returns_list_ensures/2» (lynxDispatch : Lynx.Dispatcher) (_0 : Lynx.T
 
 end
 
-end Erlang.higher_order
+end Erlang.«higher@order»

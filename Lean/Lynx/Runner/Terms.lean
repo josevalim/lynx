@@ -253,6 +253,17 @@ private def span (map : FileMap) (j : Json) (parent : Span := {}) : DecodeM Span
   modify fun s => { s with spans := s.spans.push result }
   return result
 
+/-- The name of a module, as the translator gives it: its components separated by dots,
+each as written rather than escaped as source escapes them, such as `Erlang.a@b` for the
+Erlang module `a@b`. Components that source cannot escape, or that would name other
+directories, are rejected. -/
+private def moduleNameOf (value : String) : Except String Name := do
+  let components := value.splitOn "."
+  if components.any fun component => component.isEmpty ||
+      component.any fun c => c == '»' || c == '✝' || c == '/' || c == '\\' then
+    throw s!"invalid module name '{value}'"
+  return components.foldl Name.mkStr .anonymous
+
 private def identifier (value : String) : DecodeM (TSyntax `ident) := do
   let stx ← Parser.runParserCategory (← read) `term value
   unless stx.isIdent do throw s!"invalid identifier '{value}'"
@@ -853,8 +864,8 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let name := functionName (← str j "name") args.size
     let name := if marked then mkIdent (name.getId.appendAfter "_marked") else name
     let fn ← if kind == "local_call" then pure name else do
-      let namespaceId ← identifier (← str j "module")
-      pure (mkIdent (namespaceId.getId ++ name.getId))
+      let namespaceId ← moduleNameOf (← str j "module")
+      pure (mkIdent (namespaceId ++ name.getId))
     -- Callees returning `Except` are embedded by other computations. Callees
     -- that are not pure receive the caller's dispatcher first.
     let level ← if kind == "local_call" then

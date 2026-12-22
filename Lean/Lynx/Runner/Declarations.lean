@@ -20,8 +20,8 @@ private def definitionName (j : Json) (arity : Nat) : DecodeM (TSyntax `ident) :
   match field j "module" with
   | .error _ => pure name
   | .ok module => do
-    let namespaceId ← identifier (← module.getStr?)
-    pure (mkIdent (`_root_ ++ namespaceId.getId ++ name.getId))
+    let namespaceId ← moduleNameOf (← module.getStr?)
+    pure (mkIdent (`_root_ ++ namespaceId ++ name.getId))
 
 private partial def command (map : FileMap) (j : Json) (parent : Span := {}) :
     DecodeM (TSyntax `command) := do

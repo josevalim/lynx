@@ -135,17 +135,18 @@ defmodule Lynx.Runner.PreludesTest do
       write_modules(tmp_dir, "postlude", %{
         ".#Editing.lean" => "not Lean",
         "Missing.lean" => header <> "import Not.A.Module\n",
-        "Fine.lean" => header
+        # Translated modules are imported by their names in source.
+        "Fine.lean" => header <> "import Erlang.«a@b»\n"
       })
 
     # Modules of several directories may import each other.
     dependent =
       write_modules(tmp_dir, "dependent", %{"Dependent.lean" => header <> "import Missing\n"})
 
-    files = [file(@literal_erl, "Elixir.Alone", [definition("value", success())])]
+    files = [file(@literal_erl, "Erlang.a@b", [definition("value", success())])]
 
     assert [
-             %{module: "Elixir.Alone", status: :ok},
+             %{module: "Erlang.a@b", status: :ok},
              %{module: "Fine", status: :ok},
              %{
                module: "Missing",
