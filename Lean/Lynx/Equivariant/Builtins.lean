@@ -488,6 +488,70 @@ private theorem entries_unnamed : ∀ {entries : List (Term × Term)}, Term.Mark
     · exact ⟨unnamed.1.1, unnamed.1.2⟩
     · exact entries_unnamed unnamed.2 entry member
 
+/-- What a map without names binds holds none. -/
+private theorem lookup_unnamed {entries : List (Term × Term)} {key value : Term}
+    (unnamed : Term.Marked.hasPidOrRefEntries entries = false) (found : Term.mapLookup entries key = some value) :
+    Term.Marked.hasPidOrRef value = false := by
+  obtain ⟨entry, member, _, rfl⟩ := mapLookup_some found
+  exact (entries_unnamed unnamed entry member).2
+
+/-- The bindings of keys without names in a map without names hold none. -/
+private theorem keyPairs_unnamed {entries : List (Term × Term)}
+    (unnamed : Term.Marked.hasPidOrRefEntries entries = false) {keys : Term} {pairs : List (Term × Term)}
+    (clean : Term.Marked.hasPidOrRef keys = false) (found : Lynx.Maps.keyPairs entries keys = some pairs) :
+    ∀ pair ∈ pairs, Term.Marked.hasPidOrRef pair.1 = false ∧ Term.Marked.hasPidOrRef pair.2 = false := by
+  fun_induction Lynx.Maps.keyPairs entries keys generalizing pairs with
+  | case1 => simp at found; subst found; simp
+  | case2 key rest ih =>
+    simp only [Term.Marked.hasPidOrRef, Bool.or_eq_false_iff] at clean
+    cases hv : Term.mapLookup entries key with
+    | none => simp [hv] at found
+    | some value =>
+      cases hr : Lynx.Maps.keyPairs entries rest with
+      | none => simp [hv, hr] at found
+      | some tail =>
+        simp [hv, hr] at found
+        subst found
+        intro pair member
+        rcases List.mem_cons.mp member with rfl | member
+        · exact ⟨clean.1, lookup_unnamed unnamed hv⟩
+        · exact ih clean.2 hr pair member
+  | case3 => simp at found
+
+/-- The bindings a path without names reaches in a map without names hold none. -/
+private theorem pathPairs_unnamed {path : Term} {entries : List (Term × Term)} {pairs : List (Term × Term)}
+    (clean : Term.Marked.hasPidOrRef path = false) (unnamed : Term.Marked.hasPidOrRefEntries entries = false)
+    (found : Lynx.Maps.pathPairs path entries = some pairs) :
+    ∀ pair ∈ pairs, Term.Marked.hasPidOrRef pair.1 = false ∧ Term.Marked.hasPidOrRef pair.2 = false := by
+  unfold Lynx.Maps.pathPairs at found
+  split at found
+  · dsimp only at found
+    split at found
+    · simp only [Option.some.injEq] at found
+      subst found
+      exact fun pair member => entries_unnamed unnamed pair (Term.mem_of_mem_mapEntries member)
+    · cases found
+  · exact keyPairs_unnamed unnamed clean found
+  · exact keyPairs_unnamed unnamed clean found
+  · cases found
+
+/-- The bindings an iterator without names yields hold none. -/
+private theorem iteratorPairs_unnamed {input : Term} (clean : Term.Marked.hasPidOrRef input = false) :
+    ∀ pair ∈ (Lynx.Maps.iteratorPairs input).1,
+      Term.Marked.hasPidOrRef pair.1 = false ∧ Term.Marked.hasPidOrRef pair.2 = false := by
+  fun_induction Lynx.Maps.iteratorPairs input with
+  | case2 key value next pairs valid walked ih =>
+    simp only [Term.Marked.hasPidOrRef, Term.Marked.hasPidOrRefList, Bool.or_false,
+      Bool.or_eq_false_iff] at clean
+    intro pair member
+    rcases List.mem_cons.mp member with rfl | member
+    · exact ⟨clean.1, clean.2.1⟩
+    · exact ih clean.2.2 pair (by rw [walked]; exact member)
+  | case3 path entries pairs found =>
+    simp only [Term.Marked.hasPidOrRef, Bool.or_eq_false_iff] at clean
+    exact pathPairs_unnamed clean.1 clean.2 found
+  | _ => simp
+
 private theorem list_unnamed (ρ : Renaming) {terms : List Term}
     (unnamed : ∀ term ∈ terms, Term.Marked.hasPidOrRef term = false) :
     (Term.list terms).rename ρ = Term.list terms := by
@@ -529,23 +593,33 @@ public theorem _root_.Erlang.maps.«values/1_marked».equivariant (ρ : Renaming
       exact (entries_unnamed unnamed entry (Term.mem_of_mem_mapEntries inside)).2⟩)
     (fun input other => by cases input <;> first | rfl | exact absurd rfl (other _))
 
-public theorem _root_.Erlang.maps.«to_list/1_marked».equivariant (ρ : Renaming) (input : Term) :
-    XRel ρ (Erlang.maps.«to_list/1_marked» input) (Erlang.maps.«to_list/1_marked» (input.rename ρ)) :=
-  maps_marked ρ input Erlang.maps.«to_list/1»
-    (fun entries => ⟨_, rfl, fun term member unnamed => by
-      obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp member
-      have both := entries_unnamed unnamed entry (Term.mem_of_mem_mapEntries inside)
-      simp [Term.Marked.hasPidOrRef, Term.Marked.hasPidOrRefList, both.1, both.2]⟩)
-    (fun input other => by cases input <;> first | rfl | exact absurd rfl (other _))
+/-- Pairs without names, listed as `{Key, Value}` tuples, hold none. -/
+private theorem pairs_listed_unnamed (ρ : Renaming) {pairs : List (Term × Term)}
+    (unnamed : ∀ pair ∈ pairs, Term.Marked.hasPidOrRef pair.1 = false ∧ Term.Marked.hasPidOrRef pair.2 = false) :
+    (Term.list (pairs.map fun entry => .tuple #[entry.1, entry.2])).rename ρ =
+      Term.list (pairs.map fun entry => .tuple #[entry.1, entry.2]) :=
+  list_unnamed ρ fun term member => by
+    obtain ⟨pair, inside, rfl⟩ := List.mem_map.mp member
+    have both := unnamed pair inside
+    simp [Term.Marked.hasPidOrRef, Term.Marked.hasPidOrRefList, both.1, both.2]
 
-public theorem _root_.Erlang.maps.«iterator/1_marked».equivariant (ρ : Renaming) (input : Term) :
-    XRel ρ (Erlang.maps.«iterator/1_marked» input) (Erlang.maps.«iterator/1_marked» (input.rename ρ)) :=
-  maps_marked ρ input Erlang.maps.«iterator/1»
-    (fun entries => ⟨_, rfl, fun term member unnamed => by
-      obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp member
-      have both := entries_unnamed unnamed entry (Term.mem_of_mem_mapEntries inside)
-      simp [Term.Marked.hasPidOrRef, Term.Marked.hasPidOrRefList, both.1, both.2]⟩)
-    (fun input other => by cases input <;> first | rfl | exact absurd rfl (other _))
+public theorem _root_.Erlang.maps.«to_list/1_marked».equivariant (ρ : Renaming) (input : Term) :
+    XRel ρ (Erlang.maps.«to_list/1_marked» input) (Erlang.maps.«to_list/1_marked» (input.rename ρ)) := by
+  unfold Erlang.maps.«to_list/1_marked»
+  refine unobserved_rel (by simp) fun clean => ?_
+  simp only [List.any_cons, List.any_nil, Bool.or_false] at clean
+  rw [rename_of_unnamed clean]
+  unfold Erlang.maps.«to_list/1»
+  split
+  · rename_i entries
+    exact x_ok (pairs_listed_unnamed ρ fun pair member =>
+      entries_unnamed clean pair (Term.mem_of_mem_mapEntries member)).symm
+  · split
+    · rename_i pairs walked
+      have unnamed := iteratorPairs_unnamed clean
+      rw [walked] at unnamed
+      exact x_ok (pairs_listed_unnamed ρ unnamed).symm
+    · exact x_error (by simp [Renaming.exception, rename_of_unnamed clean])
 
 /-- The iterator of compiled comprehensions over bindings without names has none. -/
 private theorem mcIterator_unnamed : ∀ entries : List (Term × Term),
@@ -569,6 +643,48 @@ public theorem _root_.Erlang.erts_internal.«mc_iterator/1_marked».equivariant 
     refine x_ok (rename_of_unnamed (mcIterator_unnamed _ fun entry member => ?_)).symm
     exact entries_unnamed clean entry (Term.mem_of_mem_mapEntries member)
   | _ => rfl
+
+/-- Pairs without names, put before a list without names, hold none. -/
+private theorem consPairs_unnamed : ∀ (pairs : List (Term × Term)) {accumulator : Term},
+    (∀ pair ∈ pairs, Term.Marked.hasPidOrRef pair.1 = false ∧ Term.Marked.hasPidOrRef pair.2 = false) →
+    Term.Marked.hasPidOrRef accumulator = false →
+    Term.Marked.hasPidOrRef (pairs.foldr (fun entry rest => .cons (.tuple #[entry.1, entry.2]) rest) accumulator) = false
+  | [], _, _, clean => clean
+  | entry :: rest, _, unnamed, clean => by
+    have both := unnamed entry (List.mem_cons_self ..)
+    have tail := consPairs_unnamed rest (fun other member => unnamed other (List.mem_cons_of_mem _ member)) clean
+    simp [Term.Marked.hasPidOrRef, Term.Marked.hasPidOrRefList, both.1, both.2, tail]
+
+public theorem _root_.Erlang.erts_internal.«map_next/3_marked».equivariant (ρ : Renaming)
+    (path input accumulator : Term) :
+    XRel ρ (Erlang.erts_internal.«map_next/3_marked» path input accumulator)
+      (Erlang.erts_internal.«map_next/3_marked» (path.rename ρ) (input.rename ρ) (accumulator.rename ρ)) := by
+  unfold Erlang.erts_internal.«map_next/3_marked»
+  refine unobserved_rel (by simp) fun clean => ?_
+  have cleanPath : Term.Marked.hasPidOrRef path = false := by simp_all
+  have cleanInput : Term.Marked.hasPidOrRef input = false := by simp_all
+  have cleanAccumulator : Term.Marked.hasPidOrRef accumulator = false := by simp_all
+  rw [rename_of_unnamed cleanPath, rename_of_unnamed cleanInput, rename_of_unnamed cleanAccumulator]
+  unfold Erlang.erts_internal.«map_next/3»
+  split
+  · rename_i entries _
+    split
+    · rename_i pairs found
+      exact x_ok (rename_of_unnamed (mcIterator_unnamed _ (pathPairs_unnamed cleanPath cleanInput found))).symm
+    · rfl
+  · rename_i entries _
+    split
+    · rename_i pairs found
+      exact x_ok (rename_of_unnamed
+        (consPairs_unnamed _ (pathPairs_unnamed cleanPath cleanInput found) cleanAccumulator)).symm
+    · rfl
+  · rename_i entries _ _ _
+    split
+    · rename_i pairs found
+      exact x_ok (rename_of_unnamed
+        (consPairs_unnamed _ (pathPairs_unnamed cleanPath cleanInput found) cleanAccumulator)).symm
+    · rfl
+  · rfl
 
 /-- A set holding no names, filtered, holds none. -/
 private theorem setFilter_unnamed (ρ : Renaming) {l : List (Term × Term)} (keep : Term × Term → Bool)
@@ -891,13 +1007,6 @@ private theorem x_mapM {γ β : Type} [Renames β] : ∀ (xs : List γ) {f f' : 
       | ok same => exact .ok (by simp [same])
       | error e => exact .error e
 
-/-- What a map without names binds holds none. -/
-private theorem lookup_unnamed {entries : List (Term × Term)} {key value : Term}
-    (unnamed : Term.Marked.hasPidOrRefEntries entries = false) (found : Term.mapLookup entries key = some value) :
-    Term.Marked.hasPidOrRef value = false := by
-  obtain ⟨entry, member, _, rfl⟩ := mapLookup_some found
-  exact (entries_unnamed unnamed entry member).2
-
 /-- Renaming three arguments without names keeps them. -/
 private theorem renameArray_unnamed (ρ : Renaming) {a b c : Term} (ua : Term.Marked.hasPidOrRef a = false)
     (ub : Term.Marked.hasPidOrRef b = false) (uc : Term.Marked.hasPidOrRef c = false) :
@@ -1109,20 +1218,6 @@ public theorem _root_.Erlang.maps.«intersect_with/3_marked».equivariantExcept 
 `Lynx.Maps.foldBindings` and `Lynx.Maps.filterMap` call a step on each binding
 of a map or iterator. When the input holds no pids or references, neither do
 its bindings, so each step is related to the renamed step on the same binding. -/
-
-/-- The bindings an iterator without names yields hold none. -/
-private theorem iteratorPairs_unnamed {input : Term} (clean : Term.Marked.hasPidOrRef input = false) :
-    ∀ pair ∈ (Lynx.Maps.iteratorPairs input).1,
-      Term.Marked.hasPidOrRef pair.1 = false ∧ Term.Marked.hasPidOrRef pair.2 = false := by
-  fun_induction Lynx.Maps.iteratorPairs input with
-  | case3 key value next pairs valid walked ih | case4 key value next pairs valid walked ih =>
-    simp only [Term.Marked.hasPidOrRef, Term.Marked.hasPidOrRefList, Bool.or_false,
-      Bool.or_eq_false_iff] at clean
-    intro pair member
-    rcases List.mem_cons.mp member with rfl | member
-    · exact ⟨by simp_all, by simp_all⟩
-    · exact ih (by simp_all) pair (by rw [walked]; exact member)
-  | _ => simp
 
 /-- Renaming a callback's key, value and accumulator renames only the
 accumulator when the key and value hold no pids or references. -/

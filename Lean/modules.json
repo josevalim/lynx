@@ -32,13 +32,11 @@
   "take/2": {"pure": true},
   "remove/2": {"pure": true},
   "put/3": {"pure": true},
-  "next/1": {"pure": true},
   "new/0": {"pure": true},
   "merge_with/3": {"pure": false, "marked": true},
   "merge/2": {"pure": true},
   "map/2": {"pure": false, "marked": true},
   "keys/1": {"pure": true, "marked": true},
-  "iterator/1": {"pure": true, "marked": true},
   "is_key/2": {"pure": true},
   "intersect_with/3": {"pure": false, "marked": true},
   "get/2": {"pure": true},
@@ -84,6 +82,7 @@
  "erts_internal":
  {"mc_refill/1": {"pure": true},
   "mc_iterator/1": {"pure": true, "marked": true},
+  "map_next/3": {"pure": true, "marked": true},
   "cmp_term/2": {"pure": true, "marked": true}},
  "erlang":
  {"xor/2": {"pure": true},

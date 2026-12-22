@@ -2,6 +2,7 @@ module
 
 import Lynx.Modules.Erlang.maps
 import Lynx.Modules.Erlang.erlang
+import Lynx.Modules.Erlang.erts_internal
 meta import LynxTest.ProofAudit
 import Lynx
 import all Lynx.Term.Compare
@@ -144,29 +145,48 @@ private def fold : Term → Term → Term → Except Exception Term :=
 
 theorem fold_inputs :
     fold folder one (Term.map []) = .ok one ∧
-    fold folder one .nil = .ok one ∧
+    fold folder one .nil = .error (.error (.tuple #[.atom "badmap", .nil])) ∧
     fold folder one (.atom "none") = .ok one ∧
     fold folder one one = .error (.error (.tuple #[.atom "badmap", one])) ∧
     fold (.function false "test" "fold" 2 #[]) one (Term.map []) = .error (.error (.atom "badarg")) := by
   refine ⟨?_, rfl, rfl, rfl, rfl⟩
   simp [fold, Erlang.maps.«fold/3», Lynx.Maps.foldBindings, folder]
 
-/-- Iterators list the visible bindings as `to_list/1` does, and each step
-returns the remaining bindings. -/
-theorem iterator_steps (entries : List (Term × Term)) :
-    Erlang.maps.«iterator/1» (.map entries) = Erlang.maps.«to_list/1» (.map entries) ∧
-    Erlang.maps.«next/1» (Term.list [.tuple #[a, one], .tuple #[b, two]]) =
-      .ok (.tuple #[a, one, Term.list [.tuple #[b, two]]]) ∧
-    Erlang.maps.«next/1» .nil = .ok (.atom "none") ∧
-    Erlang.maps.«next/1» one = .error (.error (.atom "badarg")) ∧
-    Erlang.maps.«iterator/1» one = .error (.error (.tuple #[.atom "badmap", one])) :=
-  ⟨rfl, rfl, rfl, rfl, rfl⟩
+private def mapNext : Term → Term → Term → Except Exception Term := Erlang.erts_internal.«map_next/3»
 
-/-- A single binding is enumerated as itself, so its iteration is determined. -/
-theorem singleton_iteration (key value : Term) :
-    (Erlang.maps.«iterator/1» (.map [(key, value)]) >>= Erlang.maps.«next/1») =
-      .ok (.tuple #[key, value, .nil]) := by
-  simp [Erlang.maps.«iterator/1», Erlang.maps.«next/1»]
+private def badarg : Except Exception Term := .error (.error (.atom "badarg"))
+
+/-- `map_next/3` reads an integer path as OTP reads paths into maps of up to 32
+keys: any integer from 0 to the map's size yields every binding, and others
+raise `badarg`. A list of keys, as ordered iterators hold, yields their
+bindings in turn, and raises `badarg` for a missing key or an improper list,
+or before a list accumulator, which only integer paths take. -/
+theorem map_next_paths (key value : Term) :
+    mapNext (.integer 0) (.map [(key, value)]) (.atom "iterator") = .ok (.tuple #[key, value, .atom "none"]) ∧
+    mapNext (.integer 1) (.map [(key, value)]) (.atom "iterator") = .ok (.tuple #[key, value, .atom "none"]) ∧
+    mapNext (.integer 2) (.map [(key, value)]) (.atom "iterator") = badarg ∧
+    mapNext (.integer (-1)) (.map [(key, value)]) (.atom "iterator") = badarg ∧
+    mapNext (.integer 0) (.map [(key, value)]) (Term.list [a]) = .ok (Term.list [.tuple #[key, value], a]) ∧
+    mapNext (Term.list [b, a]) (.map [(a, one), (b, two)]) (.atom "iterator") =
+      .ok (.tuple #[b, two, .tuple #[a, one, .atom "none"]]) ∧
+    mapNext .nil (.map [(a, one)]) (.atom "iterator") = .ok (.atom "none") ∧
+    mapNext (Term.list [a, b]) (.map [(a, one)]) (.atom "iterator") = badarg ∧
+    mapNext (.cons a b) (.map [(a, one)]) (.atom "iterator") = badarg ∧
+    mapNext (Term.list [a]) (.map [(a, one)]) .nil = badarg ∧
+    mapNext (.integer 0) a (.atom "iterator") = badarg ∧
+    mapNext (.integer 0) (.map [(a, one)]) a = badarg := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ <;>
+    simp [mapNext, badarg, Erlang.erts_internal.«map_next/3», Lynx.Maps.pathPairs]
+
+/-- `to_list/1` lists the bindings an iterator yields, and raises `badmap` for
+anything else, such as the lists of pairs `from_list/1` takes. -/
+theorem to_list_iterators :
+    Erlang.maps.«to_list/1» (.tuple #[a, one, .cons (Term.list [b]) (.map [(a, one), (b, two)])]) =
+      .ok (Term.list [.tuple #[a, one], .tuple #[b, two]]) ∧
+    Erlang.maps.«to_list/1» (.atom "none") = .ok .nil ∧
+    Erlang.maps.«to_list/1» (Term.list [.tuple #[a, one]]) =
+      .error (.error (.tuple #[.atom "badmap", Term.list [.tuple #[a, one]]])) :=
+  ⟨rfl, rfl, rfl⟩
 
 /-- Pair lists simplify, so maps built from literal pairs reduce. -/
 theorem from_literal_pairs (key value : Term) :
@@ -387,10 +407,10 @@ theorem iterator_inputs :
     mapWith "double" (.tuple #[a, one, .atom "bad"]) =
       .error (.error (.tuple #[.atom "badmap", .tuple #[a, one, .atom "bad"]])) ∧
     mapWith "fail" (.tuple #[a, one, .atom "bad"]) = .error (.throw (.atom "called")) ∧
-    foldWith "sum" (.tuple #[a, one, .tuple #[b, two, Term.list [.tuple #[c, two]]]]) = .ok (.integer 5) ∧
+    foldWith "sum" (.tuple #[a, one, .tuple #[b, two, .cons (Term.list [c]) (.map [(c, two)])]]) = .ok (.integer 5) ∧
     foldWith "sum" (.tuple #[a, one, .atom "bad"]) =
       .error (.error (.tuple #[.atom "badmap", .tuple #[a, one, .atom "bad"]])) ∧
-    Erlang.maps.«filter/2» table (combine "positive" 2) (.tuple #[a, one, .tuple #[b, .integer 0, .nil]]) =
+    Erlang.maps.«filter/2» table (combine "positive" 2) (.tuple #[a, one, .tuple #[b, .integer 0, .atom "none"]]) =
       (.ok (.map [(a, one)]) : Except Exception Term) ∧
     foreachWith "fail" (.tuple #[a, one, .atom "bad"]) = .error (.throw (.atom "called")) ∧
     foreachWith "double" (.tuple #[a, one, .atom "bad"]) =
@@ -408,16 +428,21 @@ theorem callback_inputs :
     Erlang.maps.«map/2» table (combine "sum" 3) a = (.error (.error (.atom "badarg")) : Except Exception Term) ∧
     Erlang.maps.«filtermap/2» table one (.map []) = (.error (.error (.atom "badarg")) : Except Exception Term) ∧
     Erlang.maps.«foreach/2» table one a = (.error (.error (.atom "badarg")) : Except Exception Term) ∧
-    filtermapWith "classify" (Term.list [.tuple #[a, one], .tuple #[b, two], .tuple #[c, .integer 0]]) =
+    filtermapWith "classify" (.cons (Term.list [a, b, c]) (.map [(a, one), (b, two), (c, .integer 0)])) =
       .ok (.map [(a, one), (b, .integer 20)]) ∧
-    filtermapWith "classify" (Term.list [.tuple #[a, .integer (-1)]]) =
+    filtermapWith "classify" (.tuple #[a, .integer (-1), .atom "none"]) =
       .error (.error (.tuple #[.atom "case_clause", .integer (-1)])) ∧
-    foreachWith "double" (Term.list [.tuple #[a, one], .tuple #[b, two]]) = .ok (.atom "ok") ∧
+    foreachWith "double" (.cons (Term.list [a, b]) (.map [(a, one), (b, two)])) = .ok (.atom "ok") ∧
+    mapWith "double" (Term.list [.tuple #[a, one]]) =
+      .error (.error (.tuple #[.atom "badmap", Term.list [.tuple #[a, one]]])) ∧
+    mapWith "double" (.cons (.integer 0) (.map [(a, one)])) = .ok (.map [(a, .integer 2)]) ∧
     foreachWith "double" (.map []) = .ok (.atom "ok") := by
-  refine ⟨?_, rfl, rfl, rfl, rfl, rfl, ?_, rfl, rfl, ?_⟩ <;> first
+  refine ⟨?_, rfl, rfl, rfl, rfl, rfl, ?_, rfl, ?_, rfl, ?_, ?_⟩ <;> first
     | rfl
     | simp [mapWith, foreachWith, Erlang.maps.«map/2», Erlang.maps.«foreach/2», Lynx.Maps.filterMap,
-        Lynx.Maps.foldBindings, combine, List.reduceOption]
+        Lynx.Maps.foldBindings, Lynx.Maps.iteratorPairs, Lynx.Maps.pathPairs, combine, List.reduceOption,
+        Term.mapPutAll, Term.mapPut, table, combiners, Dispatcher.ofTable, Dispatcher.step, Dispatcher.lookup,
+        Dispatcher.find, a, one]
 
 /-- `map/2` calls its function on the visible binding of a key alone, through an
 enumeration whose order is unspecified, and keeps keys apart by exact equality. -/

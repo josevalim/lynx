@@ -7,15 +7,40 @@ public import Lynx.Term.Marked
 
 namespace Lynx.Maps
 
+/-- The bindings of a list of keys in a map, in turn, or `none` if one is
+missing or the list is improper. -/
+def keyPairs (entries : List (Term × Term)) : Term → Option (List (Term × Term))
+  | .nil => some []
+  | .cons key rest => do
+    let value ← Term.mapLookup entries key
+    (keyPairs entries rest).map ((key, value) :: ·)
+  | _ => none
+
+/-- The bindings `erts_internal:map_next/3` returns from the path of an
+iterator `[Path | Map]`, or `none` where it raises `badarg`. A list of keys,
+as ordered iterators hold, yields their bindings in turn. An integer from 0 to
+the map's size yields all its bindings. -/
+def pathPairs (path : Term) (entries : List (Term × Term)) : Option (List (Term × Term)) :=
+  match path with
+  | .integer position =>
+    let pairs := Term.mapEntries entries
+    if 0 ≤ position ∧ position ≤ pairs.length then some pairs else none
+  | .nil | .cons .. => keyPairs entries path
+  | _ => none
+
 /-- The bindings an iterator yields, in order, up to the first part that is
-not an iterator, and whether the whole iterator is valid. It is walked one
-binding at a time, as `next/1` and OTP's `try_next` do, so callbacks are called
-on the bindings before an invalid part raises. -/
+not an iterator, and whether the whole iterator is valid. It is walked as
+`maps:next/1` and OTP's `try_next` walk it, so callbacks are called on the
+bindings before an invalid part raises. -/
 def iteratorPairs : Term → List (Term × Term) × Bool
-  | .atom "none" | .nil => ([], true)
-  | .tuple ⟨[key, value, next]⟩ | .cons (.tuple ⟨[key, value]⟩) next =>
+  | .atom "none" => ([], true)
+  | .tuple ⟨[key, value, next]⟩ =>
     let (pairs, valid) := iteratorPairs next
     ((key, value) :: pairs, valid)
+  | .cons path (.map entries) =>
+    match pathPairs path entries with
+    | some pairs => (pairs, true)
+    | none => ([], false)
   | _ => ([], false)
 
 /-- Fold `step` over the bindings of a map or iterator, as `maps:fold/3` and
@@ -80,10 +105,35 @@ def «update/3» (key value input : Term) : Except Exception Term :=
       .error (.error (.tuple #[.atom "badkey", key]))
   | _ => .error (.error (.tuple #[.atom "badmap", input]))
 
-/-- The visible bindings as `{Key, Value}` pairs, in the order map generators use. -/
+/-- The visible bindings as `{Key, Value}` pairs, in the order map generators
+use, or the bindings an iterator yields. -/
 def «to_list/1» : Term → Except Exception Term
   | .map entries => .ok (Term.list ((Term.mapEntries entries).map fun entry => .tuple #[entry.1, entry.2]))
-  | input => .error (.error (.tuple #[.atom "badmap", input]))
+  | input =>
+    match Lynx.Maps.iteratorPairs input with
+    | (pairs, true) => .ok (Term.list (pairs.map fun entry => .tuple #[entry.1, entry.2]))
+    | (_, false) => .error (.error (.tuple #[.atom "badmap", input]))
+
+/-- The iterator `iterator/1` returns lists the bindings of its map. -/
+theorem «to_list/1_iterator» (entries : List (Term × Term)) :
+    «to_list/1» (.cons (.integer 0) (.map entries)) = «to_list/1» (.map entries) := by
+  simp [«to_list/1», Lynx.Maps.iteratorPairs, Lynx.Maps.pathPairs]
+
+/-- Listing `{Key, Value, Next}` lists its binding before those of `Next`,
+unless `Next` is a map, which is not an iterator. -/
+theorem «to_list/1_tuple» {key value next list : Term} (notMap : ∀ entries, next ≠ .map entries)
+    (listed : «to_list/1» next = .ok list) :
+    «to_list/1» (.tuple #[key, value, next]) = .ok (.cons (.tuple #[key, value]) list) := by
+  unfold «to_list/1» at listed ⊢
+  split at listed
+  · exact absurd rfl (notMap _)
+  · simp only [Lynx.Maps.iteratorPairs]
+    split at listed
+    · rename_i pairs walked
+      simp only [Except.ok.injEq] at listed
+      subst listed
+      simp [walked, Term.list]
+    · cases listed
 
 /-- `to_list/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
 def «to_list/1_marked» (input : Term) : Except Exception Term :=
@@ -103,23 +153,6 @@ def «fold/3» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Disp
 def «fold/3_marked» {m : Type → Type u} [Monad m] [MonadExceptOf Exception m] [Dispatch m]
     (dispatcher : Dispatcher) (function init input : Term) : m Term :=
   Lynx.Term.Marked.unobservedM [input] fun _ => «fold/3» dispatcher function init input
-
-/-- An iterator over the visible bindings, as a list of `{Key, Value}` pairs in
-the order `to_list/1` returns them. The BEAM's iterator representation is opaque. -/
-def «iterator/1» : Term → Except Exception Term
-  | .map entries => .ok (Term.list ((Term.mapEntries entries).map fun entry => .tuple #[entry.1, entry.2]))
-  | input => .error (.error (.tuple #[.atom "badmap", input]))
-
-/-- `iterator/1`, exhausting when what it observes holds a pid or reference (`Lynx.Term.Marked`). -/
-def «iterator/1_marked» (input : Term) : Except Exception Term :=
-  Lynx.Term.Marked.unobserved [input] fun _ => «iterator/1» input
-
-/-- The next binding of an iterator as `{Key, Value, Next}`, or `none`. -/
-def «next/1» : Term → Except Exception Term
-  | .cons (.tuple ⟨[key, value]⟩) rest => .ok (.tuple #[key, value, rest])
-  | .nil | .atom "none" => .ok (.atom "none")
-  | iterator@(.tuple ⟨[_, _, _]⟩) => .ok iterator
-  | _ => .error (.error (.atom "badarg"))
 
 def «find/2» (key input : Term) : Except Exception Term :=
   match input with

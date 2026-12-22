@@ -60,7 +60,7 @@ private def named : Term := .map [(.atom "k", pid)]
 private def plain : Term := .map []
 
 example : Erlang.maps.«values/1_marked» named = observes := rfl
-example : Erlang.maps.«iterator/1_marked» named = observes := rfl
+example : Erlang.erts_internal.«map_next/3_marked» (.integer 0) named (.atom "iterator") = observes := rfl
 example : Erlang.erts_internal.«mc_iterator/1_marked» named = observes := rfl
 example : Erlang.erlang.«phash2/2_marked» ref (.integer 8) = observes := rfl
 example : Erlang.maps.«fold/3_marked» dispatcher function3 .nil named = observes := rfl
