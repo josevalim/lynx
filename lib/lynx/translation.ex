@@ -13,93 +13,81 @@ defmodule Lynx.Translation do
             marked: MapSet.new(),
             stack: []
 
-  # Runtime functions that are not pure use the process environment, except
-  # those that make process requests. Those receiving the dispatcher, to call
-  # function values or read their information, are otherwise pure.
   # The helpers a theorem calls, each as `%{"name" => name}`, to which
   # assembling adds its purity and whether it dispatches.
   @helper_keys ["requires", "ensures", "reaches", "always"]
 
-  @runtime_purity %{
-    {:erlang, :spawn, 1} => {:concurrent, false},
-    {:erlang, :spawn_link, 1} => {:concurrent, false},
-    {:erlang, :spawn_monitor, 1} => {:concurrent, false},
-    {:erlang, :spawn_opt, 2} => {:concurrent, false},
-    {:erlang, :send, 2} => {:concurrent, false},
-    {:erlang, :send, 3} => {:concurrent, false},
-    {:erlang, :monitor, 2} => {:concurrent, false},
-    {:erlang, :monitor, 3} => {:concurrent, false},
-    {:erlang, :demonitor, 1} => {:concurrent, false},
-    {:erlang, :demonitor, 2} => {:concurrent, false},
-    {:erlang, :link, 1} => {:concurrent, false},
-    {:erlang, :unlink, 1} => {:concurrent, false},
-    {:erlang, :exit, 2} => {:concurrent, false},
-    {:erlang, :exit_signal, 2} => {:concurrent, false},
-    {:erlang, :process_flag, 2} => {:concurrent, false},
-    {:erlang, :is_process_alive, 1} => {:concurrent, false},
-    {:erlang, :process_info, 2} => {:concurrent, false},
-    {:erlang, :send_after, 3} => {:concurrent, false},
-    {:erlang, :send_after, 4} => {:concurrent, false},
-    {:erlang, :cancel_timer, 1} => {:concurrent, false},
-    {:erlang, :cancel_timer, 2} => {:concurrent, false},
-    {:persistent_term, :get, 1} => {:concurrent, false},
-    {:persistent_term, :get, 2} => {:concurrent, false},
-    {:persistent_term, :put, 2} => {:concurrent, false},
-    {:persistent_term, :put_new, 2} => {:concurrent, false},
-    {:persistent_term, :erase, 1} => {:concurrent, false},
-    {:atomics, :new, 2} => {:concurrent, false},
-    {:atomics, :get, 2} => {:concurrent, false},
-    {:atomics, :put, 3} => {:concurrent, false},
-    {:atomics, :add, 3} => {:concurrent, false},
-    {:atomics, :add_get, 3} => {:concurrent, false},
-    {:atomics, :exchange, 3} => {:concurrent, false},
-    {:atomics, :compare_exchange, 4} => {:concurrent, false},
-    {:atomics, :info, 1} => {:concurrent, false},
-    {:ets, :new, 2} => {:concurrent, false},
-    {:ets, :insert, 2} => {:concurrent, false},
-    {:ets, :lookup, 2} => {:concurrent, false},
-    {:ets, :delete, 1} => {:concurrent, false},
-    {:ets, :delete, 2} => {:concurrent, false},
-    {:ets, :insert_new, 2} => {:concurrent, false},
-    {:ets, :member, 2} => {:concurrent, false},
-    {:ets, :lookup_element, 3} => {:concurrent, false},
-    {:ets, :lookup_element, 4} => {:concurrent, false},
-    {:ets, :update_element, 3} => {:concurrent, false},
-    {:ets, :select_replace, 2} => {:concurrent, false},
-    {:ets, :update_counter, 3} => {:concurrent, false},
-    {:ets, :update_counter, 4} => {:concurrent, false},
-    {:ets, :delete_object, 2} => {:concurrent, false},
-    {:ets, :setopts, 2} => {:concurrent, false},
-    {:ets, :give_away, 3} => {:concurrent, false},
-    {:gen_server, :call, 2} => {:concurrent, false},
-    {:gen_server, :call, 3} => {:concurrent, false},
-    {:gen_server, :cast, 2} => {:concurrent, false},
-    {:gen_server, :reply, 2} => {:concurrent, false},
-    {:gen_server, :stop, 1} => {:concurrent, false},
-    {:gen_server, :stop, 3} => {:concurrent, false},
-    {GenServer, :call, 2} => {:concurrent, false},
-    {Lynx.Client, :choose, 1} => {:concurrent, false},
-    {Lynx.Client, :__choices__, 1} => {:concurrent, false},
-    {Lynx.Client, :update, 1} => {:concurrent, false},
-    {GenServer, :call, 3} => {:concurrent, false},
-    {GenServer, :cast, 2} => {:concurrent, false},
-    {GenServer, :reply, 2} => {:concurrent, false},
-    {GenServer, :stop, 1} => {:concurrent, false},
-    {GenServer, :stop, 2} => {:concurrent, false},
-    {GenServer, :stop, 3} => {:concurrent, false},
-    {:erlang, :apply, 2} => {:pure, true},
-    {:erlang, :apply, 3} => {:pure, true},
-    {:erlang, :make_fun, 3} => {:pure, true},
-    {:erlang, :function_exported, 3} => {:pure, true},
-    {:erlang, :module_loaded, 1} => {:pure, true},
-    {:maps, :filter, 2} => {:pure, true},
-    {:maps, :filtermap, 2} => {:pure, true},
-    {:maps, :fold, 3} => {:pure, true},
-    {:maps, :foreach, 2} => {:pure, true},
-    {:maps, :intersect_with, 3} => {:pure, true},
-    {:maps, :map, 2} => {:pure, true},
-    {:maps, :merge_with, 3} => {:pure, true}
-  }
+  # The built-ins that make process requests. `modules.json` gives each
+  # built-in's kind from its type, and these return `Result`, as the
+  # sequential ones do.
+  @concurrent_builtins MapSet.new([
+                         {:erlang, :spawn, 1},
+                         {:erlang, :spawn_link, 1},
+                         {:erlang, :spawn_monitor, 1},
+                         {:erlang, :spawn_opt, 2},
+                         {:erlang, :send, 2},
+                         {:erlang, :send, 3},
+                         {:erlang, :monitor, 2},
+                         {:erlang, :monitor, 3},
+                         {:erlang, :demonitor, 1},
+                         {:erlang, :demonitor, 2},
+                         {:erlang, :link, 1},
+                         {:erlang, :unlink, 1},
+                         {:erlang, :exit, 2},
+                         {:erlang, :exit_signal, 2},
+                         {:erlang, :process_flag, 2},
+                         {:erlang, :is_process_alive, 1},
+                         {:erlang, :process_info, 2},
+                         {:erlang, :send_after, 3},
+                         {:erlang, :send_after, 4},
+                         {:erlang, :cancel_timer, 1},
+                         {:erlang, :cancel_timer, 2},
+                         {:persistent_term, :get, 1},
+                         {:persistent_term, :get, 2},
+                         {:persistent_term, :put, 2},
+                         {:persistent_term, :put_new, 2},
+                         {:persistent_term, :erase, 1},
+                         {:atomics, :new, 2},
+                         {:atomics, :get, 2},
+                         {:atomics, :put, 3},
+                         {:atomics, :add, 3},
+                         {:atomics, :add_get, 3},
+                         {:atomics, :exchange, 3},
+                         {:atomics, :compare_exchange, 4},
+                         {:atomics, :info, 1},
+                         {:ets, :new, 2},
+                         {:ets, :insert, 2},
+                         {:ets, :lookup, 2},
+                         {:ets, :delete, 1},
+                         {:ets, :delete, 2},
+                         {:ets, :insert_new, 2},
+                         {:ets, :member, 2},
+                         {:ets, :lookup_element, 3},
+                         {:ets, :lookup_element, 4},
+                         {:ets, :update_element, 3},
+                         {:ets, :select_replace, 2},
+                         {:ets, :update_counter, 3},
+                         {:ets, :update_counter, 4},
+                         {:ets, :delete_object, 2},
+                         {:ets, :setopts, 2},
+                         {:ets, :give_away, 3},
+                         {:gen_server, :call, 2},
+                         {:gen_server, :call, 3},
+                         {:gen_server, :cast, 2},
+                         {:gen_server, :reply, 2},
+                         {:gen_server, :stop, 1},
+                         {:gen_server, :stop, 3},
+                         {GenServer, :call, 2},
+                         {Lynx.Client, :choose, 1},
+                         {Lynx.Client, :__choices__, 1},
+                         {Lynx.Client, :update, 1},
+                         {GenServer, :call, 3},
+                         {GenServer, :cast, 2},
+                         {GenServer, :reply, 2},
+                         {GenServer, :stop, 1},
+                         {GenServer, :stop, 2},
+                         {GenServer, :stop, 3}
+                       ])
 
   @external_resource Path.expand("../../Lean/modules.json", __DIR__)
   @modules JSON.decode!(File.read!(@external_resource))
@@ -129,17 +117,22 @@ defmodule Lynx.Translation do
                         {String.to_atom(module), keys}
                       end)
 
+  # Built-ins of kind `dispatcher` are otherwise pure, but call function values
+  # or read their information through the dispatcher.
   for {module, functions} <- @modules,
-      {name, %{"pure" => pure}} <- functions do
+      {name, %{"kind" => kind}} <- functions do
     [arity | parts] = name |> String.split("/") |> Enum.reverse()
     function = parts |> Enum.reverse() |> Enum.join("/") |> String.to_atom()
     module = String.to_atom(module)
     arity = String.to_integer(arity)
 
     purity =
-      Map.get_lazy(@runtime_purity, {module, function, arity}, fn ->
-        if pure, do: {:pure, false}, else: {:sequential, false}
-      end)
+      cond do
+        {module, function, arity} in @concurrent_builtins -> {:concurrent, false}
+        kind == "except" -> {:pure, false}
+        kind == "dispatcher" -> {:pure, true}
+        kind == "result" -> {:sequential, false}
+      end
 
     defp lean_bif(unquote(module), unquote(function), unquote(arity)),
       do: {:ok, unquote(purity)}

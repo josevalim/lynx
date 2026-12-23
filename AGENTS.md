@@ -87,6 +87,14 @@ Exception.exhaustedBy "… is not modeled". Never raise badarg for it. Raise bad
 only when it matches the OTP behaviour. Do not document what is not modelled:
 the code says it.
 
+The translator learns the built-ins from `Lean/modules.json`, which lists each
+one's kind from its type: `except` when it returns `Except Exception Term`,
+`dispatcher` when it runs in any monad and calls function values through the
+dispatcher, and `result` when it returns `Result`. The translator takes `result`
+built-ins as sequential, but for those in `@concurrent_builtins`. Regenerate it from `Lean/`
+with `lake env lean --run ExportModules.lean > modules.json` whenever a built-in
+is added or its signature changes.
+
 ### Equivariance
 
 `lynx_internal_equivariant_remaining` checks that the kernel can unfold what
@@ -203,7 +211,7 @@ fundamental. So a new process BIF, or a change to one, goes through every layer:
    - Memoization (`Lynx/Concurrent/Memo.lean`) and the closure search
      (`Lynx/Concurrent/Closure/Core.lean`), when it waits, as `persistentAwait`
      does.
-6. Register the BIF's purity in `@runtime_purity` (`lib/lynx/translation.ex`) and
+6. Register the BIF in `@concurrent_builtins` (`lib/lynx/translation.ex`), and
    regenerate `Lean/modules.json` if its signature changed.
 7. Test it in `LynxTest/Modules/Signals.lean` with kernel-checked closed programs
    for each OTP behavior, including races where the order of steps changes the

@@ -4,16 +4,22 @@ import Lean
 
 /-! Emit the public Erlang and Elixir runtime functions.
 Run from Lean/: lake env lean --run ExportModules.lean > modules.json
-Pure functions return `Except Exception Term`; the others return `Result`.
+Each function's kind follows from its type: `except` functions return
+`Except Exception Term`, `dispatcher` functions run in any monad and call
+function values through the dispatcher, and `result` functions return `Result`.
 Functions with a `_marked` variant are marked.
 -/
 
 open Lean
 
-/-- Whether a function type ends in `Except`, after all its parameters. -/
-private def returnsExcept : Expr → Bool
-  | .forallE _ _ body _ => returnsExcept body
-  | type => type.isAppOf ``Except
+/-- The kind of a function, from the type it returns after all its parameters:
+`Except`, a monad it takes as a parameter, or `Result`. -/
+private def kind : Expr → String
+  | .forallE _ _ body _ => kind body
+  | type =>
+    if type.isAppOf ``Except then "except"
+    else if type.getAppFn.isBVar then "dispatcher"
+    else "result"
 
 private def manifest (env : Environment) : Json := Id.run do
   let exports := env.setExporting true
@@ -28,11 +34,11 @@ private def manifest (env : Environment) : Json := Id.run do
     let function := name.getString!
     -- Only Erlang functions carry an arity; supporting declarations do not.
     unless (function.splitOn "/").getLast!.toNat?.isSome do continue
-    let pure := returnsExcept info.type
     -- Built-ins observing pids or references beyond equality have a marked
     -- variant, which code reached by laws over any number of turns calls.
     let marked := (exports.find? (module.str (function ++ "_marked"))).isSome
-    let fields := [("pure", toJson pure)] ++ (if marked then [("marked", toJson true)] else [])
+    let fields := [("kind", toJson (kind info.type))] ++
+      (if marked then [("marked", toJson true)] else [])
     let entry := (function, Json.mkObj fields)
     let moduleName := if erlang then module.getString! else module.toString
     modules := modules.insert moduleName (entry :: modules.getD moduleName [])
