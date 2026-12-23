@@ -31,7 +31,7 @@ mutual
   | .integer a, .integer b => a == b
   | .float a, .float b => decide (a = b)
   | .atom a, .atom b => a == b
-  | .reference a, .reference b => a == b
+  | .reference a ra, .reference b rb => a == b && ra == rb
   | .pid a, .pid b => a == b
   | .function e m n r ⟨c⟩, .function e' m' n' r' ⟨c'⟩ =>
     e == e' && m == m' && n == n' && r == r' && sameList c c'
@@ -58,7 +58,7 @@ public theorem eq_of_same (a b : Term) (h : same a b = Bool.true) : a = b := by
   case integer.integer => rw [h]
   case float.float => rw [h]
   case atom.atom => rw [h]
-  case reference.reference => rw [h]
+  case reference.reference => obtain ⟨rfl, rfl⟩ := h; rfl
   case pid.pid => rw [h]
   case function.function e m n r c e' m' n' r' c' =>
     obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, h⟩ := h
@@ -115,7 +115,7 @@ public partial def hashTerm : Term → UInt64
   | .integer n => mixHash 1 (hash n)
   | .float f => mixHash 2 (mixHash (hash f.negative) (mixHash (hash f.exponent.val) (hash f.fraction.val)))
   | .atom a => mixHash 3 (hash a)
-  | .reference r => mixHash 4 (hash r)
+  | .reference r _ => mixHash 4 (hash r)
   | .function e m n a c => mixHash 5 (c.foldl (fun h t => mixHash h (hashTerm t)) (hash (e, m, n, a)))
   | .pid p => mixHash 6 (hash p)
   | .tuple a => a.foldl (fun h t => mixHash h (hashTerm t)) 7

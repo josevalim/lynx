@@ -199,9 +199,10 @@ namespace Lynx.Term
 open Lynx.Concurrent Lynx.Concurrent.Kernel
 
 mutual
-/-- A term with each PID and reference replaced. -/
+/-- A term with each PID and reference replaced. Resources hold neither, so
+they stay. -/
 @[expose] def mapNames (pids refs : List Nat → List Nat) : Term → Term
-  | .reference r => .reference (refs r)
+  | .reference r resource => .reference (refs r) resource
   | .pid p => .pid (pids p)
   | .function external module name arity ⟨captures⟩ =>
       .function external module name arity ⟨mapNamesList pids refs captures⟩
@@ -225,7 +226,7 @@ mutual
 theorem mapNames_mapNames {pids refs pids' refs' : List Nat → List Nat}
     (inverse : ∀ names, pids' (pids names) = names) (inverse' : ∀ names, refs' (refs names) = names) :
     ∀ term : Term, mapNames pids' refs' (mapNames pids refs term) = term
-  | .reference _ | .pid _ => by simp [mapNames, inverse, inverse']
+  | .reference _ _ | .pid _ => by simp [mapNames, inverse, inverse']
   | .function _ _ _ _ ⟨captures⟩ => by simp [mapNames, mapNamesList_mapNamesList inverse inverse' captures]
   | .tuple ⟨elements⟩ => by simp [mapNames, mapNamesList_mapNamesList inverse inverse' elements]
   | .map entries => by simp [mapNames, mapNamesEntries_mapNamesEntries inverse inverse' entries]
@@ -274,7 +275,8 @@ theorem renameEntries_eq (ρ : Renaming) : ∀ entries : List (Term × Term),
   | [] => rfl
   | (_, _) :: rest => by simp [renameEntries_eq ρ rest]
 
-@[simp] theorem rename_reference (ρ : Renaming) (r : List Nat) : (reference r).rename ρ = reference (ρ.ref r) := by
+@[simp] theorem rename_reference (ρ : Renaming) (r : List Nat) (resource : Option Resource) :
+    (reference r resource).rename ρ = reference (ρ.ref r) resource := by
   simp only [rename, mapNames]
 @[simp] theorem rename_pid (ρ : Renaming) (p : PID) : (pid p).rename ρ = pid (ρ.name p) := by simp only [rename, mapNames]
 @[simp] theorem rename_function (ρ : Renaming) (external : Bool) (module name : String) (arity : Nat)
@@ -328,7 +330,7 @@ mutual
   | .tuple ⟨elements⟩ => by simp [nesting, nestingList_rename ρ elements]
   | .map entries => by simp [nesting, nestingEntries_rename ρ entries]
   | .cons head tail => by simp [nesting, nesting_rename ρ head, nesting_rename ρ tail]
-  | .reference _ | .pid _ | .integer _ | .float _ | .atom _ | .nil | .bitstring .. => by simp [nesting]
+  | .reference .. | .pid _ | .integer _ | .float _ | .atom _ | .nil | .bitstring .. => by simp [nesting]
 
 theorem nestingList_rename (ρ : Renaming) : ∀ terms : List Term, nestingList (renameList ρ terms) = nestingList terms
   | [] => rfl

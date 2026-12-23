@@ -23,7 +23,7 @@ public theorem _root_.Lynx.Ets.literal.equivariant (ρ : Renaming) :
       exact Ets.literals.equivariant ρ fields
   | .cons head tail => by
       simp only [Term.rename_cons, Ets.literal, Ets.literal.equivariant ρ head, Ets.literal.equivariant ρ tail]
-  | .integer _ | .float _ | .atom _ | .reference _ | .function .. | .pid _ | .map _ | .nil | .bitstring .. => rfl
+  | .integer _ | .float _ | .atom _ | .reference .. | .function .. | .pid _ | .map _ | .nil | .bitstring .. => rfl
 
 public theorem _root_.Lynx.Ets.literals.equivariant (ρ : Renaming) :
     ∀ fields : List Term, Ets.literals (Term.renameList ρ fields) = Ets.literals fields
@@ -75,7 +75,7 @@ public theorem _root_.Lynx.Unicode.convert.equivariant (ρ : Renaming) (latin1 :
       cases Unicode.character latin1 n <;>
       simp [Concurrent.Equivariant.Renames.rename, Term.rename_integer]
   | .nil, _, _, _ => rfl
-  | .float _, _, _, _ | .atom _, _, _, _ | .reference _, _, _, _ | .function .., _, _, _
+  | .float _, _, _, _ | .atom _, _, _, _ | .reference .., _, _, _ | .function .., _, _, _
   | .pid _, _, _, _ | .tuple _, _, _, _ | .map _, _, _, _ => by
     simp [Unicode.convert, Concurrent.Equivariant.Renames.rename]
 
@@ -767,7 +767,7 @@ private theorem properList_unnamed : ∀ {term : Term} {terms : List Term},
       · exact clean.1
       · exact properList_unnamed clean.2 tailed element member
   | .function .., _, _, listed, _, _ | .tuple _, _, _, listed, _, _ | .map _, _, _, listed, _, _
-  | .reference _, _, _, listed, _, _ | .pid _, _, _, listed, _, _ | .atom _, _, _, listed, _, _
+  | .reference .., _, _, listed, _, _ | .pid _, _, _, listed, _, _ | .atom _, _, _, listed, _, _
   | .integer _, _, _, listed, _, _ | .float _, _, _, listed, _, _ | .bitstring .., _, _, listed, _, _ => by
     simp [Term.properList?] at listed
 
@@ -937,7 +937,7 @@ public theorem _root_.Erlang.lists.«keyfind/3».equivariant (ρ : Renaming) (ke
       · rfl
       · rfl
     | _ => rfl
-  | .function .. | .tuple _ | .map _ | .reference _ | .pid _ | .atom _ | .integer _ | .float _
+  | .function .. | .tuple _ | .map _ | .reference .. | .pid _ | .atom _ | .integer _ | .float _
   | .bitstring .. => rfl
 
 public theorem _root_.Erlang.lists.«keymember/3».equivariant (ρ : Renaming) (key position list : Term) :
@@ -1828,9 +1828,9 @@ private theorem isStacktrace_rename (ρ : Renaming) : ∀ term : Term, (term.ren
         | atom => cases fourth <;> simp [Term.renameList_cons]
         | _ => simp [Term.renameList_cons]
       | _ => simp [Term.renameList_cons]
-  | .cons (.reference _) _ | .cons (.pid _) _ | .cons (.function ..) _ | .cons (.map _) _
+  | .cons (.reference ..) _ | .cons (.pid _) _ | .cons (.function ..) _ | .cons (.map _) _
   | .cons (.cons ..) _ | .cons (.atom _) _ | .cons (.integer _) _ | .cons (.float _) _
-  | .cons (.bitstring ..) _ | .cons .nil _ | .nil | .reference _ | .pid _ | .function .. | .tuple _ | .map _
+  | .cons (.bitstring ..) _ | .cons .nil _ | .nil | .reference .. | .pid _ | .function .. | .tuple _ | .map _
   | .atom _ | .integer _ | .float _ | .bitstring .. => by simp [Term.isStacktrace]
 
 public theorem _root_.Erlang.erlang.«raise/3».equivariant (ρ : Renaming) (kind reason stacktrace : Term) :
@@ -2005,9 +2005,9 @@ private theorem pairList?_rename (ρ : Renaming) : ∀ term : Term,
     simp [Term.pairList?, pairList?_rename ρ tail, Option.map_map, Function.comp_def, Term.renameList_cons]
   | .cons (.tuple ⟨[]⟩) _ | .cons (.tuple ⟨[_]⟩) _ | .cons (.tuple ⟨_ :: _ :: _ :: _⟩) _ => by
     simp [Term.pairList?, Term.renameList_cons]
-  | .cons (.reference _) _ | .cons (.pid _) _ | .cons (.function ..) _ | .cons (.map _) _
+  | .cons (.reference ..) _ | .cons (.pid _) _ | .cons (.function ..) _ | .cons (.map _) _
   | .cons (.cons ..) _ | .cons (.atom _) _ | .cons (.integer _) _ | .cons (.float _) _
-  | .cons (.bitstring ..) _ | .cons .nil _ | .reference _ | .pid _ | .function .. | .tuple _ | .map _
+  | .cons (.bitstring ..) _ | .cons .nil _ | .reference .. | .pid _ | .function .. | .tuple _ | .map _
   | .atom _ | .integer _ | .float _ | .bitstring .. => by simp [Term.pairList?]
 
 public theorem _root_.Erlang.maps.«from_list/1».equivariant (ρ : Renaming) (list : Term) :

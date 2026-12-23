@@ -448,7 +448,7 @@ sees it (`Sender.of`). -/
 /-- Whether a message has the shape `{_, Reference, _, _, _}` of a monitor's
 `DOWN` message, which flushing a monitor removes. -/
 @[expose] def isMonitorMessage (reference : List Nat) : Term → Bool
-  | .tuple ⟨[_, .reference found, _, _, _]⟩ => found == reference
+  | .tuple ⟨[_, .reference found _, _, _, _]⟩ => found == reference
   | _ => false
 
 /-- Remove the oldest message of the shape of a monitor's `DOWN`,

@@ -165,7 +165,7 @@ such as a server's replies, which its history records as replies, if at all. -/
 def sendMessage (destination message : Term) : Result :=
   match destination with
   | .pid processId => .send processId message (.ok message)
-  | .reference alias => .request (.sendAlias alias message) .ok
+  | .reference alias _ => .request (.sendAlias alias message) .ok
   | _ => sendElsewhere destination
 
 /-- In a law whose servers keep their histories (`Dispatcher.histories`), a
@@ -314,7 +314,7 @@ a monitor taken right before the send is taken with it (`State.fusedSend`). -/
 def «send/2» (dispatcher : Dispatcher) (destination message : Term) : Result :=
   match destination with
   | .pid pid => .send pid message (Term.recordEvent dispatcher (Term.sentEvent destination message) (.ok message))
-  | .reference alias => .request (.sendAlias alias message) fun reply =>
+  | .reference alias _ => .request (.sendAlias alias message) fun reply =>
       Term.recordEvent dispatcher (Term.sentEvent destination message) (.ok reply)
   | _ => Term.sendElsewhere destination
 
@@ -328,7 +328,7 @@ def «send/3» (dispatcher : Dispatcher) (destination message options : Term) : 
     match destination with
     | .pid pid => .send pid message
         (Term.recordEvent dispatcher (Term.sentEvent destination message) (.ok (.atom "ok")))
-    | .reference alias => .request (.sendAlias alias message) fun _ =>
+    | .reference alias _ => .request (.sendAlias alias message) fun _ =>
         Term.recordEvent dispatcher (Term.sentEvent destination message) (.ok (.atom "ok"))
     | _ => Term.sendElsewhere destination
 
@@ -387,7 +387,7 @@ def «monitor/3» (_ : Dispatcher) (kind target options : Term) : Result :=
 /-- End a monitor and its alias. -/
 def «demonitor/1» (_ : Dispatcher) (reference : Term) : Result :=
   match reference with
-  | .reference id => .request (.demonitor id false false) .ok
+  | .reference id _ => .request (.demonitor id false false) .ok
   | _ => .error (.error (.atom "badarg"))
 
 /-- End a monitor and its alias. When the monitor was no longer active, `flush`
@@ -395,7 +395,7 @@ removes the oldest `{_, Reference, _, _, _}` message from the mailbox, usually
 its `DOWN` message. `info` returns whether the monitor was still active. -/
 def «demonitor/2» (_ : Dispatcher) (reference options : Term) : Result :=
   match reference, (Term.properList? options).bind Term.demonitorOptions with
-  | .reference id, some (flush, info) =>
+  | .reference id _, some (flush, info) =>
       .request (.demonitor id flush info) .ok
   | _, _ => .error (.error (.atom "badarg"))
 
@@ -423,7 +423,7 @@ def «cancel_timer/2» (_ : Dispatcher) (reference options : Term) : Result :=
   | none => .error (.error (.atom "badarg"))
   | some (async, info) =>
     match reference with
-    | .reference id =>
+    | .reference id _ =>
       if async then .error (Exception.exhaustedBy "asynchronous timer cancels are not modeled")
       else if info then .request (.cancelTimer id) .ok
       else .request (.dropTimer id) .ok
@@ -434,7 +434,7 @@ duration, or `false` once it expired, was canceled, or its destination exited.
 An expired timer's message may still be on its way. -/
 def «cancel_timer/1» (_ : Dispatcher) (reference : Term) : Result :=
   match reference with
-  | .reference id => .request (.cancelTimer id) .ok
+  | .reference id _ => .request (.cancelTimer id) .ok
   | _ => .error (.error (.atom "badarg"))
 
 /-- `cancel_timer/1` for laws over any number of turns (`Lynx.Term.Marked`), which
@@ -442,7 +442,7 @@ exhausts instead of canceling. Its reply is the only reader of elapsed time,
 and canceling grows the count of canceled timers, which renaming cannot shift. -/
 def «cancel_timer/1_marked» (dispatcher : Dispatcher) (reference : Term) : Result :=
   match reference with
-  | .reference _ => .error (Exception.exhaustedBy
+  | .reference _ _ => .error (Exception.exhaustedBy
       "a law over any number of turns cannot read the time a timer had left: cancel it with info: false")
   | _ => «cancel_timer/1» dispatcher reference
 
@@ -451,7 +451,7 @@ would reply the time a timer had left, as `cancel_timer/1_marked` does, and
 otherwise cancels it. -/
 def «cancel_timer/2_marked» (dispatcher : Dispatcher) (reference options : Term) : Result :=
   match reference, (Term.properList? options).bind (Term.cancelOptions Bool.false Bool.true) with
-  | .reference _, some (false, true) => .error (Exception.exhaustedBy
+  | .reference _ _, some (false, true) => .error (Exception.exhaustedBy
       "a law over any number of turns cannot read the time a timer had left: cancel it with info: false")
   | _, _ => «cancel_timer/2» dispatcher reference options
 
@@ -477,7 +477,7 @@ trapping exits, first handles the signals queued before it and ends. -/
 def «exit/2» (_ : Dispatcher) (target reason : Term) : Result :=
   match target with
   | .pid pid => .request (.exit pid reason true) .ok
-  | .reference _ => .error (Exception.exhaustedBy "exit signals to aliases are not modeled")
+  | .reference _ _ => .error (Exception.exhaustedBy "exit signals to aliases are not modeled")
   | _ => .error (.error (.atom "badarg"))
 
 /-- Send an exit signal, as `exit/2` does, except that a process sending itself
@@ -485,7 +485,7 @@ one handles it later, against its flags by then. -/
 def «exit_signal/2» (_ : Dispatcher) (target reason : Term) : Result :=
   match target with
   | .pid pid => .request (.exit pid reason false) .ok
-  | .reference _ => .error (Exception.exhaustedBy "exit signals to aliases are not modeled")
+  | .reference _ _ => .error (Exception.exhaustedBy "exit signals to aliases are not modeled")
   | _ => .error (.error (.atom "badarg"))
 
 /-- Set whether exit signals arrive as `EXIT` messages, returning the previous

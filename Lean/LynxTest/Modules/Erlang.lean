@@ -1057,9 +1057,9 @@ theorem min_max_integers_clamp (x low high : Int) :
       .ok (.integer (min (max x low) high)) := by
   simp
 
-theorem local_node (pid : PID) (reference : List Nat) (input : Term) :
+theorem local_node (pid : PID) (reference : List Nat) (resource : Option Resource) (input : Term) :
     «node/1» (.pid pid) = «node/0» ∧
-    «node/1» (.reference reference) = «node/0» ∧
+    «node/1» (.reference reference resource) = «node/0» ∧
     «node/1» .nil = .error (.error (.atom "badarg")) ∧
     «is_port/1» input = .ok Term.false := by
   simp [«node/1»]

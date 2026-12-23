@@ -54,7 +54,7 @@ def «pid/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
 
 def «reference/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=
   match _0 with
-  | vX@(Lynx.Term.reference _) => pure vX
+  | vX@(Lynx.Term.reference _ _) => pure vX
   | _2 => pure (Lynx.Term.atom "no")
 
 def «function/1» (_0 : Lynx.Term) : Except Lynx.Exception Lynx.Term :=

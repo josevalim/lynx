@@ -180,15 +180,15 @@ private meta partial def norm (e : Expr) : Expr :=
   let e' := if isFallthrough e' then e' else e'.headBeta
   if e' == e then e else norm e'
 
-/-- The applications of a constructor to a variable in an expression. -/
-private meta partial def appsOf (ctor : Name) (e : Expr) : Array Expr :=
-  let here := if e.isAppOfArity ctor 1 && e.appArg!.isFVar then #[e] else #[]
+/-- The variables a constructor of `arity` fields takes first in an expression. -/
+private meta partial def appsOf (ctor : Name) (arity : Nat) (e : Expr) : Array Expr :=
+  let here := if e.isAppOfArity ctor arity && (e.getArg! 0).isFVar then #[e.getArg! 0] else #[]
   match e with
-  | .app f a => here ++ appsOf ctor f ++ appsOf ctor a
-  | .lam _ t b _ | .forallE _ t b _ => appsOf ctor t ++ appsOf ctor b
-  | .letE _ t v b _ => appsOf ctor t ++ appsOf ctor v ++ appsOf ctor b
-  | .mdata _ b => appsOf ctor b
-  | .proj _ _ b => appsOf ctor b
+  | .app f a => here ++ appsOf ctor arity f ++ appsOf ctor arity a
+  | .lam _ t b _ | .forallE _ t b _ => appsOf ctor arity t ++ appsOf ctor arity b
+  | .letE _ t v b _ => appsOf ctor arity t ++ appsOf ctor arity v ++ appsOf ctor arity b
+  | .mdata _ b => appsOf ctor arity b
+  | .proj _ _ b => appsOf ctor arity b
   | _ => here
 
 /-- The structure variable a field comes from, through projections. -/
@@ -757,12 +757,12 @@ private meta partial def armStatement (tgt a a' : Expr) : WalkM Expr := do
     for x in xs do
       let ty ← inferType x
       if ← isProp ty then
-        for (ctor, renamer) in [(``Lynx.Term.pid, ``Lynx.Concurrent.Kernel.Renaming.name),
-            (``Lynx.Term.reference, ``Lynx.Concurrent.Kernel.Renaming.ref)] do
-          for app in appsOf ctor ty do
-            let f := app.appArg!.fvarId!
+        for (ctor, arity, renamer) in [(``Lynx.Term.pid, 1, ``Lynx.Concurrent.Kernel.Renaming.name),
+            (``Lynx.Term.reference, 2, ``Lynx.Concurrent.Kernel.Renaming.ref)] do
+          for name in appsOf ctor arity ty do
+            let f := name.fvarId!
             unless names.any (·.1 == f) do
-              names := names.push (f, ← mkAppM renamer #[ρ, app.appArg!])
+              names := names.push (f, ← mkAppM renamer #[ρ, name])
     for (f, v) in names do pair f v
     let rec go (i : Nat) (args' : Array Expr) (extra : Array Expr) : WalkM Expr := do
       if h : i < xs.size then

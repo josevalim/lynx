@@ -738,8 +738,9 @@ private partial def term (map : FileMap) (parent : Span) (pattern : Bool)
     let name ← str j "constructor"
     let ctor := mkIdent (``Lynx.Term ++ Name.mkSimple (if name == "binary" then "bitstring" else name))
     match name with
-    | "integer" | "float" | "atom" | "tuple" | "map" | "pid" | "reference" =>
+    | "integer" | "float" | "atom" | "tuple" | "map" | "pid" =>
       pure (Unhygienic.run `($ctor _))
+    | "reference" => pure (Unhygienic.run `($ctor _ _))
     | "bitstring" => pure (Unhygienic.run `($ctor _ _ _))
     | "binary" => pure (Unhygienic.run `($ctor _ 0 _))
     | "function" => pure (Unhygienic.run `($ctor _ _ _ _ _))

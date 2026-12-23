@@ -1079,7 +1079,7 @@ theorem owners_end_apart :
         let _ ← «spawn_monitor/1» dispatcher (child "creates" #[root])
         let _ ← «spawn_monitor/1» dispatcher (child "creates" #[root])
         let tables := fun message : Term => match message with
-          | .reference _ => some message
+          | .reference .. => some message
           | _ => none
         let first ← Result.receive .infinity (fun _ _ message => tables message) fun
           | some table => .ok table
@@ -1183,7 +1183,7 @@ theorem heir_after_owners :
           | some got => .ok got
           | none => .ok Term.nil
         let isTable := fun message : Term => match message with
-          | .reference _ => some message
+          | .reference .. => some message
           | _ => none
         let receiveTable := Result.receive .infinity (fun _ _ message => isTable message) fun
           | some table => .ok table
@@ -1223,7 +1223,7 @@ theorem transfer_before_exit :
         let root ← «self/0» dispatcher
         let _ ← «process_flag/2» dispatcher (.atom "trap_exit") (.atom "true")
         let shown := fun message : Term => match message with
-          | .reference _ => Term.atom "table"
+          | .reference .. => Term.atom "table"
           | .tuple #[.atom "ETS-TRANSFER", _, _, _] => .atom "transfer"
           | .tuple #[.atom "DOWN", _, _, _, _] => .atom "DOWN"
           | .tuple #[.atom "EXIT", _, _] => .atom "EXIT"
@@ -1250,7 +1250,7 @@ private def heirEndsWithOwner : Result := do
   let (_, watchOwner) := pair (← «spawn_monitor/1» dispatcher
     (child "bequeaths" #[root, list [.atom "public", heir heirs (some (.atom "d"))], .nil, .nil]))
   let table ← Result.receive .infinity (fun _ _ message => match message with
-    | .reference _ => some message
+    | .reference .. => some message
     | _ => none) fun
     | some table => .ok table
     | none => .ok Term.nil

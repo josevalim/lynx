@@ -37,7 +37,7 @@ def word : Term → Except Exception Nat
 names none, the index is not in it, or a value is not in its range. -/
 def operate (ref : Term) (op : AtomicsOp) : Result :=
   match ref with
-  | .reference reference =>
+  | .reference reference _ =>
       .request (.atomics reference op) fun reply =>
         match reply with
         | .cons reply _ => .ok reply

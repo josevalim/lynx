@@ -90,15 +90,16 @@ theorem RuntimeOnly.runtimeMade {self : PID} {event : Event} {message : Term} (r
 /-- An event of `send/2` from `self`: a message to a process, or through an alias. -/
 @[expose] def SendEvent (self : PID) (destination message : Term) (event : Event) : Prop :=
   (∃ pid, destination = .pid pid ∧ event = .send self pid message) ∨
-  ∃ alias reply, destination = .reference alias ∧ event = .request self (.sendAlias alias message) (some reply)
+  ∃ alias resource reply, destination = .reference alias resource ∧
+    event = .request self (.sendAlias alias message) (some reply)
 
 /-- An event of a reply `{Tag, Reply}` from `self` to a caller `{To, Tag}`
 (`respond`). -/
 @[expose] def ReplyEvent (self : PID) (caller reply : Term) (event : Event) : Prop :=
   ∃ to tag, caller = .tuple #[to, tag] ∧
-    ((∃ alias, (tag = .cons (.atom "alias") (.reference alias) ∨
-        ∃ rest, tag = .cons (.cons (.atom "alias") (.reference alias)) rest) ∧
-      SendEvent self (.reference alias) (.tuple #[tag, reply]) event) ∨
+    ((∃ alias resource, (tag = .cons (.atom "alias") (.reference alias resource) ∨
+        ∃ rest, tag = .cons (.cons (.atom "alias") (.reference alias resource)) rest) ∧
+      SendEvent self (.reference alias resource) (.tuple #[tag, reply]) event) ∨
     SendEvent self to (.tuple #[tag, reply]) event)
 
 /-- Events that deliver nothing. -/
@@ -282,7 +283,7 @@ structure Server.Keeps (ok : Allowed) (g : Guarantee) (processId : PID) (callbac
 /-- An event of `send/2` delivers only its message. -/
 theorem SendEvent.sends {self : PID} {destination message sent : Term} {event : Event}
     (send : SendEvent self destination message event) (sends : Sends self event sent) : sent = message := by
-  rcases send with ⟨_, -, rfl⟩ | ⟨_, _, -, rfl⟩
+  rcases send with ⟨_, -, rfl⟩ | ⟨_, _, _, -, rfl⟩
   · rcases sends with ⟨_, same⟩ | ⟨_, _, _, same, -⟩ <;> cases same
     rfl
   · rcases sends with ⟨_, same⟩ | ⟨_, _, _, same, delivers⟩ <;> cases same
@@ -292,19 +293,19 @@ theorem SendEvent.sends {self : PID} {destination message sent : Term} {event : 
 theorem ReplyEvent.sends {self : PID} {caller reply sent : Term} {event : Event}
     (replies : ReplyEvent self caller reply event) (sends : Sends self event sent) : ∃ tag, sent = .tuple #[tag, reply] := by
   obtain ⟨to, tag, -, shape⟩ := replies
-  rcases shape with ⟨_, -, send⟩ | send <;> exact ⟨tag, SendEvent.sends send sends⟩
+  rcases shape with ⟨_, _, -, send⟩ | send <;> exact ⟨tag, SendEvent.sends send sends⟩
 
 /-- An event of `send/2` records no state. -/
 theorem SendEvent.unrecorded {self : PID} {destination message : Term} {event : Event}
     (send : SendEvent self destination message event) : ∀ state, ¬Server.Records self event state := by
   rintro _ ⟨_, rfl⟩
-  rcases send with ⟨_, -, same⟩ | ⟨_, _, -, same⟩ <;> cases same
+  rcases send with ⟨_, -, same⟩ | ⟨_, _, _, -, same⟩ <;> cases same
 
 /-- A reply records no state. -/
 theorem ReplyEvent.unrecorded {self : PID} {caller reply : Term} {event : Event}
     (replies : ReplyEvent self caller reply event) : ∀ state, ¬Server.Records self event state := by
   obtain ⟨to, tag, -, shape⟩ := replies
-  rcases shape with ⟨_, -, send⟩ | send <;> exact send.unrecorded
+  rcases shape with ⟨_, _, -, send⟩ | send <;> exact send.unrecorded
 
 variable {ok : Allowed} {g : Guarantee} {self : PID}
 
@@ -312,7 +313,7 @@ variable {ok : Allowed} {g : Guarantee} {self : PID}
 it takes one event sending the message, which `g` must hold of, and returns at
 the history after it. -/
 theorem sendMessage_returns (destination message : Term) {history : List Event}
-    (allowed : ∀ target, (destination = .pid target ∨ ∃ alias, destination = .reference alias ∧
+    (allowed : ∀ target, (destination = .pid target ∨ ∃ alias resource, destination = .reference alias resource ∧
       target = alias.dropLast) → ok.receives target message)
     (guarantee : ∀ event, SendEvent self destination message event → g.holds self history event) :
     Returns ok g self history
@@ -322,14 +323,13 @@ theorem sendMessage_returns (destination message : Term) {history : List Event}
   unfold Term.sendMessage
   split
   · exact .send (allowed _ (.inl rfl)) (guarantee _ (.inl ⟨_, rfl, rfl⟩)) (.ok ⟨_, .inl ⟨_, rfl, rfl⟩, rfl⟩)
-  · rename_i alias
-    refine .request (fun _ states => by cases states)
-      (fun _ _ sent => by obtain ⟨rfl, rfl⟩ := sent; exact allowed _ (.inr ⟨_, rfl, rfl⟩))
+  · refine .request (fun _ states => by cases states)
+      (fun _ _ sent => by obtain ⟨rfl, rfl⟩ := sent; exact allowed _ (.inr ⟨_, _, rfl, rfl⟩))
       (fun _ _ same => by cases same) (fun reply _ => ?_) fun reply history' _ same => .ok ?_
-    · simpa [Event.own, Request.isPersistentAwait, Guarantee.Holds] using guarantee _ (.inr ⟨_, _, rfl, rfl⟩)
+    · simpa [Event.own, Request.isPersistentAwait, Guarantee.Holds] using guarantee _ (.inr ⟨_, _, _, rfl, rfl⟩)
     · rcases same with ⟨-, defers⟩ | rfl
       · cases defers
-      · exact ⟨_, .inr ⟨_, reply, rfl, rfl⟩, by simp [ownAfter, Event.own, Request.isPersistentAwait]⟩
+      · exact ⟨_, .inr ⟨_, _, reply, rfl, rfl⟩, by simp [ownAfter, Event.own, Request.isPersistentAwait]⟩
   · unfold Term.sendElsewhere
     split <;> exact .error ⟨rfl, fun _ same => by cases same⟩
 
@@ -354,7 +354,7 @@ theorem recordEvent_returns (dispatcher : Dispatcher) (event : Term) {history : 
 histories records the message first, which `ok` must then allow
 (`lynx_unrecorded`). -/
 theorem send_returns (dispatcher : Dispatcher) (destination message : Term) {history : List Event}
-    (allowed : ∀ target, (destination = .pid target ∨ ∃ alias, destination = .reference alias ∧
+    (allowed : ∀ target, (destination = .pid target ∨ ∃ alias resource, destination = .reference alias resource ∧
       target = alias.dropLast) → ok.receives target message)
     (guarantee : ∀ event, SendEvent self destination message event → g.holds self history event)
     (records : dispatcher.histories = true → ∀ state, ok self state := by lynx_unrecorded) :
@@ -366,15 +366,14 @@ theorem send_returns (dispatcher : Dispatcher) (destination message : Term) {his
   split
   · exact .send (allowed _ (.inl rfl)) (guarantee _ (.inl ⟨_, rfl, rfl⟩))
       (recordEvent_returns dispatcher _ records (.ok ⟨_, .inl ⟨_, rfl, rfl⟩, rfl⟩))
-  · rename_i alias
-    refine .request (fun _ states => by cases states)
-      (fun _ _ sent => by obtain ⟨rfl, rfl⟩ := sent; exact allowed _ (.inr ⟨_, rfl, rfl⟩))
+  · refine .request (fun _ states => by cases states)
+      (fun _ _ sent => by obtain ⟨rfl, rfl⟩ := sent; exact allowed _ (.inr ⟨_, _, rfl, rfl⟩))
       (fun _ _ same => by cases same) (fun reply _ => ?_)
       fun reply history' _ same => recordEvent_returns dispatcher _ records (.ok ?_)
-    · simpa [Event.own, Request.isPersistentAwait, Guarantee.Holds] using guarantee _ (.inr ⟨_, _, rfl, rfl⟩)
+    · simpa [Event.own, Request.isPersistentAwait, Guarantee.Holds] using guarantee _ (.inr ⟨_, _, _, rfl, rfl⟩)
     · rcases same with ⟨-, defers⟩ | rfl
       · cases defers
-      · exact ⟨_, .inr ⟨_, reply, rfl, rfl⟩, by simp [ownAfter, Event.own, Request.isPersistentAwait]⟩
+      · exact ⟨_, .inr ⟨_, _, reply, rfl, rfl⟩, by simp [ownAfter, Event.own, Request.isPersistentAwait]⟩
   · unfold Term.sendElsewhere
     split <;> exact .error ⟨rfl, fun _ same => by cases same⟩
 
@@ -403,20 +402,20 @@ theorem respond_returns (dispatcher : Dispatcher) (caller reply : Term) {history
         (fun history' _ sent => ?_) fun _ _ same => same
       obtain ⟨event, sent, rfl⟩ := sent
       exact .inr ⟨event, shape event sent, rfl⟩
-    have aliased : ∀ alias, (tag = .cons (.atom "alias") (.reference alias) ∨
-        ∃ rest, tag = .cons (.cons (.atom "alias") (.reference alias)) rest) →
+    have aliased : ∀ alias resource, (tag = .cons (.atom "alias") (.reference alias resource) ∨
+        ∃ rest, tag = .cons (.cons (.atom "alias") (.reference alias resource)) rest) →
         Returns ok g self history
           (fun history' _ => history' = history ∨ ∃ event, ReplyEvent self (.tuple #[to, tag]) reply event ∧
             history' = event :: history)
           (fun history' exception => history' = history ∧ ∀ value, exception ≠ .throw value)
-          (respond.respondAlias dispatcher alias tag reply) := by
-      intro alias shape
+          (respond.respondAlias dispatcher (.reference alias resource) tag reply) := by
+      intro alias resource shape
       unfold respond.respondAlias
-      exact (sent _ (fun event sent => ⟨_, _, rfl, .inl ⟨_, shape, sent⟩⟩) (allowed _ _ rfl)).bind
+      exact (sent _ (fun event sent => ⟨_, _, rfl, .inl ⟨_, _, shape, sent⟩⟩) (allowed _ _ rfl)).bind
         fun _ _ returned => .ok returned
     split
-    · exact aliased _ (.inl rfl)
-    · exact aliased _ (.inr ⟨_, rfl⟩)
+    · exact aliased _ _ (.inl rfl)
+    · exact aliased _ _ (.inr ⟨_, rfl⟩)
     · refine Returns.tryWith (sent _ (fun event sent => ⟨_, _, rfl, .inr sent⟩) (allowed _ _ rfl))
         (fun _ same => by obtain ⟨rfl, -⟩ := same; exact ⟨rfl, fun _ same => by cases same⟩)
         (fun _ _ returned => .ok returned) fun _ _ _ same => ?_
@@ -899,7 +898,7 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
   · rw [pid]
     show Returns ok g self history (CallReplied self (.pid server) label request history) (fun _ _ => True)
       (Term.monitorTarget (.atom "process") (.pid server) false >>= fun monitor => match monitor with
-        | .reference reference => doCall.awaitReply dispatcher server label request (.pid self) monitor reference
+        | .reference reference _ => doCall.awaitReply dispatcher server label request (.pid self) monitor reference
         | _ => doCall.awaitReply dispatcher server label request (.pid self) monitor [])
     unfold Term.monitorTarget
     refine .request (fun _ states => by cases states) (fun _ _ found => by cases found) (fun _ _ same => by cases same)
@@ -916,16 +915,16 @@ theorem doCall_returns (neutral : ∀ history event, quietEvent event = true →
       intro reference
       unfold doCall.awaitReply
       refine Returns.bind (Returns.weaken (send_returns dispatcher _ _ (fun target found => by
-        rcases found with found | ⟨_, found, -⟩
+        rcases found with found | ⟨_, _, found, -⟩
         · cases found; exact sent reference
         · cases found)
         (fun event sent' => ?_) records) (fun _ _ found => found) fun _ _ _ => trivial) fun sentAt _ sending => ?_
-      · rcases sent' with ⟨_, same, rfl⟩ | ⟨_, _, found, -⟩
+      · rcases sent' with ⟨_, same, rfl⟩ | ⟨_, _, _, found, -⟩
         · cases same; exact guarantee _ _
         · cases found
       · obtain ⟨event, sendEvent, rfl⟩ := sending
         have : event = .send self server (.tuple #[label, .tuple #[.pid self, .reference reference], request]) := by
-          rcases sendEvent with ⟨_, same, rfl⟩ | ⟨_, _, found, -⟩
+          rcases sendEvent with ⟨_, same, rfl⟩ | ⟨_, _, _, found, -⟩
           · cases same; rfl
           · cases found
         subst this
@@ -977,7 +976,7 @@ theorem call_returns (neutral : ∀ history event, quietEvent event = true → g
       · exact .ok fun reply' same => by cases same; exact replied _ rfl
       · exact .error trivial
     · split <;> exact .error trivial
-  | .integer _ | .float _ | .atom _ | .reference _ | .function .. | .tuple _ | .map _ | .nil | .cons ..
+  | .integer _ | .float _ | .atom _ | .reference .. | .function .. | .tuple _ | .map _ | .nil | .cons ..
   | .bitstring .. =>
     simp only [Elixir.GenServer.«call/3», elixirCall]
     (repeat' split) <;> first | (apply Returns.error; trivial) | (exfalso; simp_all)

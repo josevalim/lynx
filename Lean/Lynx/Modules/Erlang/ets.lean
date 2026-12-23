@@ -239,7 +239,7 @@ trapping, which makes the replacement atomic, every copy in a `duplicate_bag`
 included. -/
 def replace (tab head guards proposal : Term) : Result :=
   match tab, head, proposal with
-  | .reference reference, .tuple ⟨key :: fields⟩, .tuple ⟨next :: _⟩ =>
+  | .reference reference _, .tuple ⟨key :: fields⟩, .tuple ⟨next :: _⟩ =>
     if literal key then
       if exact key next then
         match expected key fields guards with
@@ -285,26 +285,26 @@ replacing the object with its key, in a `bag`, each unless an object is
 exactly equal to it, and in a `duplicate_bag`, each. -/
 def «insert/2» (_ : Dispatcher) (tab objects : Term) : Result :=
   match tab, Lynx.Ets.objects objects with
-  | .reference reference, some objects => .request (.ets reference (.insert objects)) answer
+  | .reference reference _, some objects => .request (.ets reference (.insert objects)) answer
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Insert an object, or a list of them, as `insert/2` does, unless the table
 holds an object with the key of one of them, returning whether it did. -/
 def «insert_new/2» (_ : Dispatcher) (tab objects : Term) : Result :=
   match tab, Lynx.Ets.objects objects with
-  | .reference reference, some objects => .request (.ets reference (.insertNew objects)) answer
+  | .reference reference _, some objects => .request (.ets reference (.insertNew objects)) answer
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- The objects with a key, as a list. -/
 def «lookup/2» (_ : Dispatcher) (tab key : Term) : Result :=
   match tab with
-  | .reference reference => .request (.ets reference (.lookup key)) answer
+  | .reference reference _ => .request (.ets reference (.lookup key)) answer
   | _ => .error (.error (.atom "badarg"))
 
 /-- Whether an object has a key. -/
 def «member/2» (_ : Dispatcher) (tab key : Term) : Result :=
   match tab with
-  | .reference reference => .request (.ets reference (.lookup key)) member
+  | .reference reference _ => .request (.ets reference (.lookup key)) member
   | _ => .error (.error (.atom "badarg"))
 
 /-- The element at a position of the object with a key in a `set`, or the
@@ -313,14 +313,14 @@ raising `badarg` when there is no such object or an object has no such
 position. -/
 def «lookup_element/3» (_ : Dispatcher) (tab key position : Term) : Result :=
   match tab, Lynx.Ets.position position with
-  | .reference reference, some position => .request (.ets reference (.lookupElement key position)) (element none)
+  | .reference reference _, some position => .request (.ets reference (.lookupElement key position)) (element none)
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- The element, or elements, at a position of the objects with a key, as
 `lookup_element/3`, or the default when there is no such object. -/
 def «lookup_element/4» (_ : Dispatcher) (tab key position default : Term) : Result :=
   match tab, Lynx.Ets.position position with
-  | .reference reference, some position => .request (.ets reference (.lookupElement key position)) (element (some default))
+  | .reference reference _, some position => .request (.ets reference (.lookupElement key position)) (element (some default))
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Replace elements of the object with a key in a `set`, given as one `{Pos,
@@ -329,7 +329,7 @@ object, whatever the updates. A `bag` or `duplicate_bag` raises `badarg`,
 whatever the key and updates. -/
 def «update_element/3» (_ : Dispatcher) (tab key updates : Term) : Result :=
   match tab with
-  | .reference reference =>
+  | .reference reference _ =>
       match Lynx.Ets.updates updates with
       | some updates => .request (.ets reference (.updateElement key (some updates))) answer
       | none => .request (.ets reference (.updateElement key none)) answer
@@ -344,7 +344,7 @@ missing key, a `bag` or `duplicate_bag`, or updates OTP rejects raise `badarg`
 and change nothing. -/
 def «update_counter/3» (_ : Dispatcher) (tab key updates : Term) : Result :=
   match tab, Lynx.Ets.counters updates with
-  | .reference reference, some (counters, listed) =>
+  | .reference reference _, some (counters, listed) =>
       .request (.ets reference (.updateCounter key counters none)) (counterReply listed)
   | _, _ => .error (.error (.atom "badarg"))
 
@@ -354,7 +354,7 @@ the key, unless updating it raises `badarg`. A default that is not a tuple
 with an element raises `badarg`, even when there is an object with the key. -/
 def «update_counter/4» (_ : Dispatcher) (tab key updates default : Term) : Result :=
   match tab, Lynx.Ets.counters updates, default with
-  | .reference reference, some (counters, listed), .tuple ⟨_ :: rest⟩ =>
+  | .reference reference _, some (counters, listed), .tuple ⟨_ :: rest⟩ =>
       .request (.ets reference (.updateCounter key counters (some (.tuple ⟨key :: rest⟩)))) (counterReply listed)
   | _, _, _ => .error (.error (.atom "badarg"))
 
@@ -367,21 +367,21 @@ step: at most one in a `set`, and each copy in a `duplicate_bag`
 keys, or the call raises `badarg`, as does a `bag`. -/
 def «select_replace/2» (_ : Dispatcher) (tab spec : Term) : Result :=
   match tab, spec with
-  | .reference _, .cons (.tuple ⟨[head, guards, body]⟩) .nil => replacement tab head guards body
-  | .reference _, .cons _ .nil => .error (.error (.atom "badarg"))
-  | .reference _, .cons _ _ | .reference _, .nil => .error (Exception.exhaustedBy replace.shape)
+  | .reference .., .cons (.tuple ⟨[head, guards, body]⟩) .nil => replacement tab head guards body
+  | .reference .., .cons _ .nil => .error (.error (.atom "badarg"))
+  | .reference .., .cons _ _ | .reference .., .nil => .error (Exception.exhaustedBy replace.shape)
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Delete the objects with a key, returning `true`. -/
 def «delete/2» (_ : Dispatcher) (tab key : Term) : Result :=
   match tab with
-  | .reference reference => .request (.ets reference (.delete key)) answer
+  | .reference reference _ => .request (.ets reference (.delete key)) answer
   | _ => .error (.error (.atom "badarg"))
 
 /-- Delete the objects exactly equal to an object, returning `true`. -/
 def «delete_object/2» (_ : Dispatcher) (tab object : Term) : Result :=
   match tab, object with
-  | .reference reference, .tuple elements =>
+  | .reference reference _, .tuple elements =>
       if 0 < elements.size then .request (.ets reference (.deleteObject (.tuple elements))) answer
       else .error (.error (.atom "badarg"))
   | _, _ => .error (.error (.atom "badarg"))
@@ -393,9 +393,9 @@ other option raises `badarg`, as does a caller that does not own the table,
 even when the table is public. -/
 def «setopts/2» (_ : Dispatcher) (tab options : Term) : Result :=
   match tab, Lynx.Ets.setopts options with
-  | .reference reference, some (access, none) => .request (.ets reference (.protect access none)) answer
-  | .reference reference, some (access, some none) => .request (.ets reference (.protect access (some none))) answer
-  | .reference reference, some (access, some (some (.pid heir, data))) =>
+  | .reference reference _, some (access, none) => .request (.ets reference (.protect access none)) answer
+  | .reference reference _, some (access, some none) => .request (.ets reference (.protect access (some none))) answer
+  | .reference reference _, some (access, some (some (.pid heir, data))) =>
       .request (.ets reference (.protect access (some (some (heir, data))))) answer
   | _, _ => .error (.error (.atom "badarg"))
 
@@ -405,13 +405,13 @@ GiftData}`. A caller that does not own the table, even a public one, or a
 target that is the caller, is not alive, or is not a pid, raises `badarg`. -/
 def «give_away/3» (_ : Dispatcher) (tab pid giftData : Term) : Result :=
   match tab, pid with
-  | .reference reference, .pid target => .request (.etsGiveAway reference target giftData) answer
+  | .reference reference _, .pid target => .request (.etsGiveAway reference target giftData) answer
   | _, _ => .error (.error (.atom "badarg"))
 
 /-- Delete the table, returning `true`. -/
 def «delete/1» (_ : Dispatcher) (tab : Term) : Result :=
   match tab with
-  | .reference reference => .request (.ets reference .drop) answer
+  | .reference reference _ => .request (.ets reference .drop) answer
   | _ => .error (.error (.atom "badarg"))
 
 end Erlang.ets

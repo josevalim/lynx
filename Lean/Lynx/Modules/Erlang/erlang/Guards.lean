@@ -63,7 +63,7 @@ def «is_pid/1» : Term → Except Exception Term
   | _ => .ok Term.false
 
 def «is_reference/1» : Term → Except Exception Term
-  | .reference _ => .ok Term.true
+  | .reference .. => .ok Term.true
   | _ => .ok Term.false
 
 def «is_function/1» : Term → Except Exception Term
@@ -640,7 +640,7 @@ def «max/2_marked» (left right : Term) : Except Exception Term :=
 def «node/0» : Except Exception Term := .ok (.atom "nonode@nohost")
 
 def «node/1» : Term → Except Exception Term
-  | .pid _ | .reference _ => «node/0»
+  | .pid _ | .reference .. => «node/0»
   | _ => throw (.error (.atom "badarg"))
 
 /-- Negative lengths select bytes preceding the supplied position. -/

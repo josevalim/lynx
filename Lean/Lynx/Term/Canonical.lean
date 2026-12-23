@@ -20,7 +20,7 @@ inductive Canonical : Term → Prop where
   | integer (n : Int) : Canonical (.integer n)
   | float (n : FiniteFloat) : Canonical (.float n)
   | atom (name : String) : Canonical (.atom name)
-  | reference (id : List Nat) : Canonical (.reference id)
+  | reference (id : List Nat) (resource : Option Resource) : Canonical (.reference id resource)
   | function (external : Bool) (module name : String) (arity : Nat) (captures : Array Term) :
       (∀ x ∈ captures, Canonical x) → Canonical (.function external module name arity captures)
   | pid (id : PID) : Canonical (.pid id)
@@ -71,7 +71,7 @@ theorem eq_of_canonical {a b : Term} (ha : Canonical a) (hb : Canonical b)
   | float n =>
     cases hb <;> rw [compareExact_step] at equal <;> simp_all [Compare.compareStep, Compare.exactFloatCompare_eq_iff]
   | atom s => cases hb <;> rw [compareExact_step] at equal <;> simp_all [Compare.compareStep]
-  | reference id => cases hb <;> rw [compareExact_step] at equal <;> simp_all [Compare.compareStep]
+  | reference id resource => cases hb <;> rw [compareExact_step] at equal <;> simp_all [Compare.compareStep]
   | pid id => cases hb <;> rw [compareExact_step] at equal <;> simp_all [Compare.compareStep]
   | nil => cases hb <;> rw [compareExact_step] at equal <;> simp_all [Compare.compareStep]
   | bitstring bytes lastBits valid =>

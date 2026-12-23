@@ -23,7 +23,7 @@ namespace Lynx.Term.Marked
 mutual
 /-- Whether a term holds a pid or reference. -/
 def hasPidOrRef : Term → Bool
-  | .reference _ | .pid _ => Bool.true
+  | .reference _ _ | .pid _ => Bool.true
   | .function _ _ _ _ captures => hasPidOrRefList captures.toList
   | .tuple elements => hasPidOrRefList elements.toList
   | .map entries => hasPidOrRefEntries entries

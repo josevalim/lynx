@@ -226,7 +226,7 @@ theorem binary_exact_bytes :
 /-- Numeric and exact equality agree on terms without numbers: atoms by name,
 `[]`, binaries by bytes, references and pids by identity, closed functions,
 and `%{}`, unlike `1 == 1.0` (`numeric_and_exact_comparison`). -/
-theorem equalities_agree (x y : String) (s t : ByteArray) (i j : List Nat) (term : Term)
+theorem equalities_agree (x y : String) (s t : ByteArray) (i j : List Nat) (ri rj : Option Resource) (term : Term)
     (entries : List (Term × Term)) :
     Term.compare (Term.fuel (.atom x) (.atom y)) (.atom x) (.atom y) =
       Term.compareExact (Term.fuel (.atom x) (.atom y)) (.atom x) (.atom y) ∧
@@ -234,8 +234,8 @@ theorem equalities_agree (x y : String) (s t : ByteArray) (i j : List Nat) (term
     (Term.compare (Term.fuel term (.atom x)) term (.atom x) = .eq ↔ term = .atom x) ∧
     (Term.compare (Term.fuel (.bitstring s 0 (Term.Bitstring.valid_aligned _)) (.bitstring t 0 (Term.Bitstring.valid_aligned _)))
         (.bitstring s 0 (Term.Bitstring.valid_aligned _)) (.bitstring t 0 (Term.Bitstring.valid_aligned _)) = .eq ↔ s = t) ∧
-    (Term.compare (Term.fuel (.reference i) (.reference j)) (.reference i) (.reference j) = .eq ↔
-      Term.compareExact (Term.fuel (.reference i) (.reference j)) (.reference i) (.reference j) = .eq) ∧
+    (Term.compare (Term.fuel (.reference i ri) (.reference j rj)) (.reference i ri) (.reference j rj) = .eq ↔
+      Term.compareExact (Term.fuel (.reference i ri) (.reference j rj)) (.reference i ri) (.reference j rj) = .eq) ∧
     (Term.compare (Term.fuel (.pid i) (.pid j)) (.pid i) (.pid j) = .eq ↔
       Term.compareExact (Term.fuel (.pid i) (.pid j)) (.pid i) (.pid j) = .eq) ∧
     (Term.compareExact (Term.fuel term (.function true "m" "f" 0 #[])) term (.function true "m" "f" 0 #[]) = .eq ↔

@@ -11,7 +11,7 @@ abbrev lock : PID := [1]
 abbrev workerPid (i : Nat) : PID := [1 + i + 1]
 
 def grant : Term → Bool
-  | .tuple ⟨[.reference _, .atom "ok"]⟩ => true
+  | .tuple ⟨[.reference ..,  .atom "ok"]⟩ => true
   | _ => false
 
 def unlock (p : PID) : Term → Bool

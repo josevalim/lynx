@@ -212,10 +212,45 @@ private theorem functionIdentityCompare_eq_iff (a b : Bool × String × String �
 opaque pidOrder : { cmp : PID → PID → Ordering // Std.TransCmp cmp ∧ ∀ a b, cmp a b = .eq ↔ a = b } :=
   ⟨Ord.compare, inferInstance, fun _ _ => Std.compare_eq_iff_eq⟩
 
+/-- The order of resources. In a run a reference's identity determines its
+resource, so this only keeps the order of references lawful on terms that
+differ in their resources alone. -/
+def resourceCompare : Option Resource → Option Resource → Ordering
+  | none, none => .eq
+  | none, some _ => .lt
+  | some _, none => .gt
+  | some first, some _ => nomatch first
+
+private instance : Std.TransCmp resourceCompare where
+  eq_swap {first second} := by
+    rcases first with _ | ⟨⟨⟩⟩ <;> rcases second with _ | ⟨⟨⟩⟩ <;> rfl
+  isLE_trans {first second third} := by
+    rcases first with _ | ⟨⟨⟩⟩ <;> rcases second with _ | ⟨⟨⟩⟩ <;>
+      rcases third with _ | ⟨⟨⟩⟩ <;> simp [resourceCompare]
+
+private theorem resourceCompare_eq_iff (first second : Option Resource) :
+    resourceCompare first second = .eq ↔ first = second := by
+  rcases first with _ | ⟨⟨⟩⟩ <;> rcases second with _ | ⟨⟨⟩⟩ <;> simp [resourceCompare]
+
+/-- The order of reference identities and their resources, which execution uses. -/
+def referenceIdentityCompare : List Nat × Option Resource → List Nat × Option Resource → Ordering :=
+  compareLex (compareOn Ord.compare (·.1)) (compareOn resourceCompare (·.2))
+
+private instance : Std.TransCmp referenceIdentityCompare :=
+  inferInstanceAs (Std.TransCmp (compareLex _ _))
+
+private theorem referenceIdentityCompare_eq_iff (a b : List Nat × Option Resource) :
+    referenceIdentityCompare a b = .eq ↔ a = b := by
+  obtain ⟨id, resource⟩ := a
+  obtain ⟨id', resource'⟩ := b
+  simp [referenceIdentityCompare, compareLex, compareOn, Ordering.then_eq_eq,
+    resourceCompare_eq_iff]
+
 /-- The order of references, left unspecified. -/
 opaque referenceOrder :
-    { cmp : List Nat → List Nat → Ordering // Std.TransCmp cmp ∧ ∀ a b, cmp a b = .eq ↔ a = b } :=
-  ⟨Ord.compare, inferInstance, fun _ _ => Std.compare_eq_iff_eq⟩
+    { cmp : List Nat × Option Resource → List Nat × Option Resource → Ordering //
+      Std.TransCmp cmp ∧ ∀ a b, cmp a b = .eq ↔ a = b } :=
+  ⟨referenceIdentityCompare, inferInstance, referenceIdentityCompare_eq_iff⟩
 
 /-- The order of function identities, left unspecified. -/
 opaque functionOrder :
@@ -245,7 +280,7 @@ private instance : Std.TransCmp (identityCompare functionOrder.val) := by
 
 @[simp] theorem identityCompare_pid_eq_iff (a b : PID) : identityCompare pidOrder.val a b = .eq ↔ a = b := by
   rw [identityCompare_eq _ pidOrder.property.2]; exact pidOrder.property.2 a b
-@[simp] theorem identityCompare_reference_eq_iff (a b : List Nat) :
+@[simp] theorem identityCompare_reference_eq_iff (a b : List Nat × Option Resource) :
     identityCompare referenceOrder.val a b = .eq ↔ a = b := by
   rw [identityCompare_eq _ referenceOrder.property.2]; exact referenceOrder.property.2 a b
 @[simp] theorem identityCompare_function_eq_iff (a b : Bool × String × String × Nat) :
@@ -268,9 +303,9 @@ def compareStep (exact : Bool) (cmp exactCmp : Term → Term → Ordering) :
   | .atom a, .atom b => Ord.compare a b
   | .atom _, _ => .lt
   | _, .atom _ => .gt
-  | .reference a, .reference b => identityCompare referenceOrder.val a b
-  | .reference _, _ => .lt
-  | _, .reference _ => .gt
+  | .reference a ra, .reference b rb => identityCompare referenceOrder.val (a, ra) (b, rb)
+  | .reference _ _, _ => .lt
+  | _, .reference _ _ => .gt
   | .function external module name arity captures,
     .function otherExternal otherModule otherName otherArity otherCaptures =>
     (identityCompare functionOrder.val (external, module, name, arity)
@@ -408,9 +443,9 @@ private def boundedStep (exact : Bool) (n : Nat) (cmp exactCmp : Child n → Chi
   | .atom a, .atom b => Ord.compare a b
   | .atom _, _ => .lt
   | _, .atom _ => .gt
-  | .reference a, .reference b => identityCompare referenceOrder.val a b
-  | .reference _, _ => .lt
-  | _, .reference _ => .gt
+  | .reference a ra, .reference b rb => identityCompare referenceOrder.val (a, ra) (b, rb)
+  | .reference _ _, _ => .lt
+  | _, .reference _ _ => .gt
   | .function external module name arity captures,
     .function otherExternal otherModule otherName otherArity otherCaptures =>
     (identityCompare functionOrder.val (external, module, name, arity)
@@ -524,7 +559,7 @@ namespace Lynx.Term.Compare
 private def rank : Term → Nat
   | .integer _ | .float _ => 0
   | .atom _ => 1
-  | .reference _ => 2
+  | .reference _ _ => 2
   | .function _ _ _ _ _ => 3
   | .pid _ => 4
   | .tuple _ => 5
@@ -789,8 +824,9 @@ theorem compare_atoms (a b : String) :
   rfl
 
 /-- References are exactly equal when they are the same; their order is unspecified. -/
-@[simp] theorem compareExact_reference (a b : List Nat) :
-    compareExact (fuel (.reference a) (.reference b)) (.reference a) (.reference b) = .eq ↔ a = b := by
+@[simp] theorem compareExact_reference (a b : List Nat) (ra rb : Option Resource) :
+    compareExact (fuel (.reference a ra) (.reference b rb)) (.reference a ra) (.reference b rb) = .eq ↔
+      a = b ∧ ra = rb := by
   rw [compareExact_step]
   simp [Compare.compareStep]
 
@@ -888,14 +924,16 @@ theorem cons_compareExact_eq (head tail a : Term) (equal : compareExact (fuel (.
   rw [Std.OrientedCmp.eq_swap (cmp := exactOrder), Ordering.swap_eq_eq]
   exact compareExact_eq_integer a n
 
-@[simp] theorem compareExact_eq_reference (a : Term) (id : List Nat) :
-    compareExact (fuel a (.reference id)) a (.reference id) = .eq ↔ a = .reference id := by
+@[simp] theorem compareExact_eq_reference (a : Term) (id : List Nat) (resource : Option Resource) :
+    compareExact (fuel a (.reference id resource)) a (.reference id resource) = .eq ↔
+      a = .reference id resource := by
   cases a <;> rw [compareExact_step] <;> simp [Compare.compareStep]
 
-@[simp] theorem reference_compareExact_eq (id : List Nat) (a : Term) :
-    compareExact (fuel (.reference id) a) (.reference id) a = .eq ↔ a = .reference id := by
+@[simp] theorem reference_compareExact_eq (id : List Nat) (resource : Option Resource) (a : Term) :
+    compareExact (fuel (.reference id resource) a) (.reference id resource) a = .eq ↔
+      a = .reference id resource := by
   rw [Std.OrientedCmp.eq_swap (cmp := exactOrder), Ordering.swap_eq_eq]
-  exact compareExact_eq_reference a id
+  exact compareExact_eq_reference a id resource
 
 @[simp] theorem compareExact_eq_pid (a : Term) (pid : List Nat) :
     compareExact (fuel a (.pid pid)) a (.pid pid) = .eq ↔ a = .pid pid := by
@@ -937,8 +975,9 @@ end Lynx.Term
 namespace Lynx.Term
 
 /-- References are equal when they are the same; their order is unspecified. -/
-@[simp] theorem compare_reference (a b : List Nat) :
-    compare (fuel (.reference a) (.reference b)) (.reference a) (.reference b) = .eq ↔ a = b := by
+@[simp] theorem compare_reference (a b : List Nat) (ra rb : Option Resource) :
+    compare (fuel (.reference a ra) (.reference b rb)) (.reference a ra) (.reference b rb) = .eq ↔
+      a = b ∧ ra = rb := by
   rw [compare_step]
   simp [Compare.compareStep]
 
@@ -1358,7 +1397,7 @@ def equalStep (exact : Bool) (eq exactEq : Term → Term → Bool) : Term → Te
   | .float a, .integer b => !exact && ratCompare a.toRat b == .eq
   | .float a, .float b => if exact then exactFloatCompare a b == .eq else ratCompare a.toRat b.toRat == .eq
   | .atom a, .atom b => a == b
-  | .reference a, .reference b => a == b
+  | .reference a ra, .reference b rb => a == b && ra == rb
   | .function external module name arity captures,
     .function otherExternal otherModule otherName otherArity otherCaptures =>
     external == otherExternal && module == otherModule && name == otherName && arity == otherArity &&
@@ -2004,7 +2043,8 @@ def Term.identical : Term → Term → Bool
       first.negative == second.negative && first.exponent.val == second.exponent.val &&
         first.fraction.val == second.fraction.val
   | .atom first, .atom second => first == second
-  | .reference first, .reference second => first == second
+  | .reference first resource, .reference second resource' =>
+      first == second && resource == resource'
   | .function external module name arity captures,
     .function external' module' name' arity' captures' =>
       external == external' && module == module' && name == name' && arity == arity' &&
@@ -2063,7 +2103,7 @@ theorem Term.eq_of_identical : ∀ {first second : Term},
     obtain ⟨⟨rfl, exponent⟩, fraction⟩ := same
     rw [Fin.ext exponent, Fin.ext fraction]
   | .integer _, second, same | .atom _, second, same
-  | .reference _, second, same | .pid _, second, same | .nil, second, same => by
+  | .reference _ _, second, same | .pid _, second, same | .nil, second, same => by
     cases second <;> simp_all [Term.identical]
 
 /-- Lists of identical terms are equal. -/

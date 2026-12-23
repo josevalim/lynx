@@ -106,7 +106,7 @@ def splitOptions? (size : Nat) : List Term → Option SplitOptions
 /-- Searches with patterns from `compile_pattern/1`. -/
 def unsupported (pattern : Term) : Except Exception Term :=
   match pattern with
-  | .tuple ⟨[.atom "bm", .reference _]⟩ | .tuple ⟨[.atom "ac", .reference _]⟩ => .error .exhausted
+  | .tuple ⟨[.atom "bm", .reference ..]⟩ | .tuple ⟨[.atom "ac", .reference ..]⟩ => .error .exhausted
   | _ => .error (.error (.atom "badarg"))
 
 def badarg : Except Exception Term := .error (.error (.atom "badarg"))

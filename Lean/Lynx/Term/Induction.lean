@@ -13,7 +13,7 @@ stored map binding. Map hypotheses concern raw entries, including shadowed ones.
     (integer : ∀ n, motive (.integer n))
     (float : ∀ n, motive (.float n))
     (atom : ∀ s, motive (.atom s))
-    (reference : ∀ id, motive (.reference id))
+    (reference : ∀ id resource, motive (.reference id resource))
     (function : ∀ external module name arity captures, (∀ x ∈ captures, motive x) →
       motive (.function external module name arity captures))
     (pid : ∀ pid, motive (.pid pid))

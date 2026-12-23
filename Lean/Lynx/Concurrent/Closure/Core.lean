@@ -4251,7 +4251,7 @@ theorem term_keeps (keeps : NamesKept check names) : ∀ (t t' : Term), Canonica
     obtain ⟨rfl, same⟩ := term_keeps keeps head head' inner
     obtain ⟨rfl, same'⟩ := term_keeps keeps tail tail' inner'
     refine ⟨?_, ?_⟩ <;> first | trivial | rfl | (simp only [Id.run] at *; simp only [*]) | (simp only [Id.run] at *; simp only [*]; rfl)
-  | .reference r, t', found => by
+  | .reference r _, t', found => by
     simp only [Canonical.term, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found ⊢
     obtain ⟨r', inner, rfl⟩ := found
     obtain ⟨rfl, same⟩ := keeps.ref r r' inner

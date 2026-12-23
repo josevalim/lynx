@@ -39,7 +39,7 @@ variable {m : Type → Type} [Monad m] (names : Names m)
 mutual
 /-- A term, renamed. -/
 def term : Term → m Term
-  | .reference reference => return .reference (← names.ref reference)
+  | .reference reference resource => return .reference (← names.ref reference) resource
   | .pid pid => return .pid (← names.pid pid)
   | .function external module name arity captures =>
       return .function external module name arity (← terms captures.toList).toArray
@@ -285,7 +285,7 @@ def ref (points : Collected) (reference : List Nat) : Collected :=
 
 mutual
 def term (points : Collected) : Term → Collected
-  | .reference reference => points.ref reference
+  | .reference reference _ => points.ref reference
   | .pid p => points.pid p
   | .function _ _ _ _ captures => terms points captures.toList
   | .tuple elements => terms points elements.toList
@@ -566,7 +566,7 @@ theorem term_ofRenaming (ρ : Renaming) : ∀ t : Term, Id.run (term (ofRenaming
   | .cons head tail => by
     simp only [term, Term.rename, Term.mapNames, Id.run_bind, Id.run_pure]
     rw [term_ofRenaming ρ head, term_ofRenaming ρ tail]; rfl
-  | .reference _ | .pid _ | .atom _ | .integer _ | .float _ | .bitstring .. | .nil => rfl
+  | .reference .. | .pid _ | .atom _ | .integer _ | .float _ | .bitstring .. | .nil => rfl
 theorem terms_ofRenaming (ρ : Renaming) : ∀ ts : List Term, Id.run (terms (ofRenaming ρ) ts) = Term.mapNamesList ρ.name ρ.ref ts
   | [] => rfl
   | t :: rest => by
@@ -674,7 +674,7 @@ theorem term_comp (first second : Names Id) : ∀ t : Term,
   | .cons head tail => by
     simp only [term, Id.run_bind, Id.run_pure]
     rw [term_comp first second head, term_comp first second tail]
-  | .reference _ | .pid _ | .atom _ | .integer _ | .float _ | .bitstring .. | .nil => rfl
+  | .reference .. | .pid _ | .atom _ | .integer _ | .float _ | .bitstring .. | .nil => rfl
 theorem terms_comp (first second : Names Id) : ∀ ts : List Term,
     Id.run (terms second (Id.run (terms first ts))) = Id.run (terms (first.comp second) ts)
   | [] => rfl
@@ -924,7 +924,7 @@ theorem term_pure : ∀ t : Term, Id.run (term Names.unchanged t) = t
   | .cons head tail => by
     simp only [term, Id.run_bind, Id.run_pure]
     rw [term_pure head, term_pure tail]
-  | .reference _ | .pid _ | .atom _ | .integer _ | .float _ | .bitstring .. | .nil => rfl
+  | .reference .. | .pid _ | .atom _ | .integer _ | .float _ | .bitstring .. | .nil => rfl
 theorem terms_pure : ∀ ts : List Term, Id.run (terms Names.unchanged ts) = ts
   | [] => rfl
   | t :: rest => by
@@ -1070,7 +1070,7 @@ theorem term_undoes (undoes : Undoes check names) : ∀ (t t' : Term), term chec
     simp only [term, Id.run_bind, Id.run_pure]
     rw [show Id.run (term names head') = head from term_undoes undoes _ _ inner,
       show Id.run (term names tail') = tail from term_undoes undoes _ _ inner']
-  | .reference r, t', found => by
+  | .reference r _, t', found => by
     simp only [term, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at found
     obtain ⟨r', inner, rfl⟩ := found
     simp only [term, Id.run_bind, Id.run_pure]

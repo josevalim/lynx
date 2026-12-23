@@ -311,16 +311,16 @@ Callers that are not `{To, Tag}` raise `function_clause`. -/
   match caller with
   | .tuple ⟨[to, tag]⟩ =>
     match tag with
-    | .cons (.atom "alias") (.reference alias) => respondAlias dispatcher alias tag reply
-    | .cons (.cons (.atom "alias") (.reference alias)) _ => respondAlias dispatcher alias tag reply
+    | .cons (.atom "alias") alias@(.reference _ _) => respondAlias dispatcher alias tag reply
+    | .cons (.cons (.atom "alias") alias@(.reference _ _)) _ => respondAlias dispatcher alias tag reply
     | _ =>
       Result.tryWith (Term.sendMessage to (.tuple #[tag, reply])) (fun _ => pure (.atom "ok"))
         fun _ => pure (.atom "ok")
   | _ => .error (.error (.atom "function_clause"))
 where
   /-- Reply through the alias the tag carries. -/
-  respondAlias (_ : Dispatcher) (alias : List Nat) (tag reply : Term) : Result := do
-    let _ ← Term.sendMessage (.reference alias) (.tuple #[tag, reply])
+  respondAlias (_ : Dispatcher) (alias tag reply : Term) : Result := do
+    let _ ← Term.sendMessage alias (.tuple #[tag, reply])
     pure (.atom "ok")
 
 /-- Reply to a caller, as `gen_server:reply/2` does (`respond`). In a law whose
@@ -601,11 +601,11 @@ inductive Started where
 /-- Select the server's answer, as `proc_lib:sync_start/3` does. The `DOWN`
 message is OTP's tagged one, which the starter always consumes. -/
 @[expose] def answer (tag monitor : List Nat) (child : PID) : Term → Option Started
-  | .tuple ⟨[.atom "ack", .reference found, value]⟩ =>
+  | .tuple ⟨[.atom "ack", .reference found _, value]⟩ =>
     if Concurrent.Kernel.pidEq found tag then some (.ack value) else none
-  | .tuple ⟨[.atom "nack", .reference found, value]⟩ =>
+  | .tuple ⟨[.atom "nack", .reference found _, value]⟩ =>
     if Concurrent.Kernel.pidEq found tag then some (.nack value) else none
-  | .tuple ⟨[.atom "DOWN", .reference found, .atom "process", .pid source, reason]⟩ =>
+  | .tuple ⟨[.atom "DOWN", .reference found _, .atom "process", .pid source, reason]⟩ =>
     if Concurrent.Kernel.pidEq found monitor && Concurrent.Kernel.pidEq source child then
       some (.down reason)
     else none
@@ -623,7 +623,7 @@ message is OTP's tagged one, which the starter always consumes. -/
 /-- Wait for the server's `DOWN` message, as `proc_lib:await_DOWN/3` does. -/
 @[expose] def awaitDown (monitor : List Nat) (child : PID) : Result :=
   .receive .infinity (fun _ _ message => match message with
-      | .tuple ⟨[.atom "DOWN", .reference found, .atom "process", .pid source, _]⟩ =>
+      | .tuple ⟨[.atom "DOWN", .reference found _, .atom "process", .pid source, _]⟩ =>
         if Concurrent.Kernel.pidEq found monitor && Concurrent.Kernel.pidEq source child then
           some message
         else none
@@ -692,7 +692,7 @@ inductive Answer where
 @[expose] def callAnswer (tag : Term) (monitor : List Nat) : Term → Option Answer
   | .tuple ⟨[found, reply]⟩ =>
     if Term.equalExact (Term.fuel found tag) found tag then some (.reply reply) else none
-  | .tuple ⟨[.atom "DOWN", .reference found, _, _, reason]⟩ =>
+  | .tuple ⟨[.atom "DOWN", .reference found _, _, _, reason]⟩ =>
     if Concurrent.Kernel.pidEq found monitor then some (.down reason) else none
   | _ => none
 
@@ -712,13 +712,13 @@ proofs see its shape (`CallTag`). -/
   | .atom "infinity" => do
     let monitor ← «monitor/2» dispatcher (.atom "process") (.pid server)
     match monitor with
-    | .reference reference => awaitReply dispatcher server label request caller monitor reference
+    | .reference reference _ => awaitReply dispatcher server label request caller monitor reference
     | _ => awaitReply dispatcher server label request caller monitor []
   | _ => do
     let monitor ← «monitor/3» dispatcher (.atom "process") (.pid server)
       (list [.tuple #[.atom "alias", .atom "demonitor"]])
     match monitor with
-    | .reference reference =>
+    | .reference reference _ =>
       awaitReplyFor dispatcher server label request timeout caller monitor reference
     | _ => awaitReplyFor dispatcher server label request timeout caller monitor []
 where
@@ -780,8 +780,8 @@ is valid: exits of the call are wrapped as
 /-- A tag `doCall` names its caller with: a monitor's reference, or an alias of
 it, `[alias | Reference]`. -/
 @[expose] def CallTag : Term → Prop
-  | .reference _ => True
-  | .cons (.atom "alias") (.reference _) => True
+  | .reference _ _ => True
+  | .cons (.atom "alias") (.reference _ _) => True
   | _ => False
 
 /-- The process a call reaches, as `gen:do_for_proc/2` finds it, or how the
@@ -864,7 +864,7 @@ it carries when it is another one. A reply other than `ok` raises
 @[expose] def procStop (dispatcher : Dispatcher) (process : PID) (reason : Term) : Result := do
   let monitor ← «monitor/2» dispatcher (.atom "process") (.pid process)
   match monitor with
-  | .reference reference => stopWith dispatcher process reason monitor reference
+  | .reference reference _ => stopWith dispatcher process reason monitor reference
   | _ => stopWith dispatcher process reason monitor []
 where
   /-- Ask the process to end, and wait for its `DOWN` message. -/
@@ -872,7 +872,7 @@ where
     let flush := list [.atom "flush"]
     let await : Result :=
       .receive .infinity (fun _ _ message => match message with
-          | .tuple ⟨[.atom "DOWN", .reference found, _, _, exited]⟩ =>
+          | .tuple ⟨[.atom "DOWN", .reference found _, _, _, exited]⟩ =>
             if Concurrent.Kernel.pidEq found reference then some exited else none
           | _ => none) fun
         | some exited =>

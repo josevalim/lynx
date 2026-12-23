@@ -476,7 +476,7 @@ open Lynx.Term.Marked in
 mutual
 /-- Renaming leaves a term without pids or references as it is. -/
 theorem rename_of_unnamed : ∀ {term : Term}, hasPidOrRef term = false → term.rename ρ = term
-  | .reference _, h | .pid _, h => by simp [hasPidOrRef] at h
+  | .reference ..,  h | .pid _, h => by simp [hasPidOrRef] at h
   | .function _ _ _ _ ⟨captures⟩, h => by
     simp only [hasPidOrRef] at h
     simp [Term.rename_function, renameList_of_unnamed h]
@@ -509,7 +509,7 @@ open Lynx.Term.Marked in
 mutual
 /-- Renaming keeps whether a term holds pids or references. -/
 theorem hasPidOrRef_rename : ∀ term : Term, hasPidOrRef (term.rename ρ) = hasPidOrRef term
-  | .reference _ | .pid _ => by simp [hasPidOrRef]
+  | .reference .. | .pid _ => by simp [hasPidOrRef]
   | .function _ _ _ _ ⟨captures⟩ => by simp [hasPidOrRef, hasPidOrRefList_rename captures]
   | .tuple ⟨elements⟩ => by simp [hasPidOrRef, hasPidOrRefList_rename elements]
   | .map entries => by simp [hasPidOrRef, hasPidOrRefEntries_rename entries]
@@ -704,7 +704,7 @@ theorem properList?_rename : ∀ term : Term,
   | .tuple ⟨_⟩ => by simp [Term.properList?]
   | .function _ _ _ _ ⟨_⟩ => by simp [Term.properList?]
   | .map _ => by simp [Term.properList?]
-  | .reference _ | .pid _ | .integer _ | .float _ | .atom _ | .bitstring .. => by simp [Term.properList?]
+  | .reference .. | .pid _ | .integer _ | .float _ | .atom _ | .bitstring .. => by simp [Term.properList?]
 
 /-! ### Helpers translated code calls, by name -/
 

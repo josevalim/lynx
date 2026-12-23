@@ -61,7 +61,7 @@ private partial def showTerm : Term → String
   | .integer value => toString value
   | .float value => showFloat value
   | .atom name => showAtom name
-  | .reference reference => showReference reference
+  | .reference reference _ => showReference reference
   | .function true module name arity _ => s!"fun {showAtom module}:{showAtom name}/{arity}"
   | .function false module name arity _ => s!"#Fun<{module}.{name}.{arity}>"
   | .pid pid => showPid pid

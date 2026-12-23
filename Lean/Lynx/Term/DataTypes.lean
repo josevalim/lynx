@@ -15,14 +15,30 @@ is `[]`. A process's `n`-th child extends its parent's path with `n`, so
 allocation does not depend on how processes interleave. -/
 abbrev PID := List Nat
 
+/-- Immutable data a reference names, as the magic references OTP's built-ins
+return name theirs. -/
+inductive Resource where
+deriving Repr
+
+/-- Compare resources in evaluation. -/
+def Resource.beq : Resource → Resource → Bool :=
+  nofun
+
+instance : BEq Resource := ⟨Resource.beq⟩
+
+instance : LawfulBEq Resource where
+  eq_of_beq {first} := nomatch first
+  rfl {resource} := nomatch resource
+
 open _root_.Lynx.Term.Bitstring.Measure in
 inductive Term where
   | integer : Int → Term
   | float : _root_.Lynx.Term.FiniteFloat → Term
   | atom : String → Term
   /-- Reference identity: the allocating process's PID extended with its own
-  allocation count, unique across the run. -/
-  | reference : List Nat → Term
+  allocation count, unique across the run, and the resource the reference
+  names, if any. -/
+  | reference (id : List Nat) (resource : Option Resource := none) : Term
   /-- Whether the function is external, as `fun m:f/0` is, the module, name, and
   arity the compiler gave it, and its captured values. Comparison orders them in
   turn, local functions first. -/

@@ -215,7 +215,7 @@ theorem historyOf_rename (ρ : Renaming) : ∀ recorded : Option Term,
   | some (.tuple ⟨_ :: _ :: _ :: _ :: _ :: _⟩) => by
     simp [historyOf, Term.rename_tuple, Term.renameList_cons, Term.renameList_nil, Term.rename_nil]
   | none | some (.integer _) | some (.float _) | some (.atom _) | some (.bitstring ..) | some .nil
-  | some (.cons ..) | some (.map _) | some (.function ..) | some (.pid _) | some (.reference _) => by
+  | some (.cons ..) | some (.map _) | some (.function ..) | some (.pid _) | some (.reference ..) => by
     simp [historyOf, Term.rename_integer, Term.rename_float, Term.rename_atom, Term.rename_bitstring,
       Term.rename_cons, Term.rename_map, Term.rename_function, Term.rename_pid, Term.rename_reference,
       Term.rename_nil]
@@ -256,7 +256,7 @@ theorem collectFresh.equivariant {ρ : Renaming} {callbacks : Callbacks} (equiva
     exact rel_bind (collectFresh.equivariant equivariant owner history rest) fun collected =>
       collect.equivariant equivariant owner collected reply
   | history, .nil | history, .integer _ | history, .float _ | history, .atom _ | history, .bitstring ..
-  | history, .tuple _ | history, .map _ | history, .function .. | history, .pid _ | history, .reference _ => by
+  | history, .tuple _ | history, .map _ | history, .function .. | history, .pid _ | history, .reference .. => by
     simp only [Term.rename_integer, Term.rename_float, Term.rename_atom, Term.rename_bitstring,
       Term.rename_tuple, Term.rename_map, Term.rename_function, Term.rename_pid, Term.rename_reference,
       Term.rename_nil, collectFresh]
@@ -414,9 +414,9 @@ theorem procStop.stopWith.equivariant (ρ : Renaming) (owner : PID) (dispatcher 
   lynx_injected_equivariant
 
 theorem respond.respondAlias.equivariant (ρ : Renaming) (owner : PID) (dispatcher : Dispatcher)
-    (_ : dispatcher.Equivariant ρ) (alias : List Nat) (tag reply : Term) :
+    (_ : dispatcher.Equivariant ρ) (alias tag reply : Term) :
     Rel ρ owner (respond.respondAlias dispatcher alias tag reply)
-      (respond.respondAlias dispatcher (ρ.ref alias) (tag.rename ρ) (reply.rename ρ)) := by
+      (respond.respondAlias dispatcher (alias.rename ρ) (tag.rename ρ) (reply.rename ρ)) := by
   lynx_injected_equivariant
 
 theorem absolute_rename (ρ : Renaming) : ∀ (current : Bool) (options : Term),
@@ -446,7 +446,7 @@ theorem absolute_rename (ρ : Renaming) : ∀ (current : Bool) (options : Term),
         | _ => simp [absolute, Term.rename, Term.mapNames, Term.mapNamesList]
       · simp [absolute, Term.rename_tuple]
     | _ => simp [absolute, Term.rename, Term.mapNames]
-  | _, .integer _ | _, .float _ | _, .atom _ | _, .reference _ | _, .function .. | _, .pid _
+  | _, .integer _ | _, .float _ | _, .atom _ | _, .reference .. | _, .function .. | _, .pid _
   | _, .tuple _ | _, .map _ | _, .bitstring .. => by simp [absolute, Term.rename, Term.mapNames]
 
 theorem action.listify.equivariant (ρ : Renaming) (options : Term) :

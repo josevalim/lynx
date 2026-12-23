@@ -174,7 +174,7 @@ def _root_.Lynx.Hashing.hashTerm (hash : UInt32) : Term → UInt32
   | .function external module name arity captures =>
     captures.attach.foldl (fun hash capture => hashTerm hash capture.val)
       (hashIdentity (.function external module name arity #[]) hash)
-  | term@(.pid _) | term@(.reference _) => hashIdentity term hash
+  | term@(.pid _) | term@(.reference ..) => hashIdentity term hash
 termination_by term => sizeOf term
 decreasing_by
   all_goals first

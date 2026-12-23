@@ -88,7 +88,7 @@ theorem successive_references_are_distinct (env : Environment) :
   simp [«=:=/2», Nat.add_assoc]
 
 theorem reference_type_guard (input : Term) :
-    «is_reference/1» input = .ok Term.true ↔ ∃ id, input = .reference id := by
+    «is_reference/1» input = .ok Term.true ↔ ∃ id resource, input = .reference id resource := by
   cases input <;> simp [Term.true, Term.false]
 
 theorem make_ref_is_effectful :
