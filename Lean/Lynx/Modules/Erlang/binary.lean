@@ -103,11 +103,18 @@ def splitOptions? (size : Nat) : List Term → Option SplitOptions
         | none => some { options with scope := some part }
     | _ => none
 
-/-- Searches with patterns from `compile_pattern/1`. -/
-def unsupported (pattern : Term) : Except Exception Term :=
+/-- The tag of compiled patterns: `bm` for one, which OTP searches for with
+Boyer-Moore, and `ac` for more, with Aho-Corasick. -/
+def compiledTag (patterns : List (List UInt8)) : String :=
+  if patterns.length == 1 then "bm" else "ac"
+
+/-- The patterns a search takes: a pattern (`patterns?`), or the `{Tag, Ref}`
+`compile_pattern/1` returned, whose tag must be the one it was compiled with. -/
+def searchPatterns? (pattern : Term) : Option (List (List UInt8)) :=
   match pattern with
-  | .tuple ⟨[.atom "bm", .reference ..]⟩ | .tuple ⟨[.atom "ac", .reference ..]⟩ => .error .exhausted
-  | _ => .error (.error (.atom "badarg"))
+  | .tuple ⟨[.atom tag, .reference _ (some (.binaryPattern patterns))]⟩ =>
+    if tag == compiledTag patterns then some patterns else none
+  | _ => patterns? pattern
 
 def badarg : Except Exception Term := .error (.error (.atom "badarg"))
 
@@ -135,7 +142,7 @@ range. -/
 def «split/3» (subject pattern options : Term) : Except Exception Term :=
   match bytes? subject with
   | some bytes =>
-    match patterns? pattern, (Term.properList? options).bind (splitOptions? bytes.length) with
+    match searchPatterns? pattern, (Term.properList? options).bind (splitOptions? bytes.length) with
     | some patterns, some options =>
       let range := match options.scope with
         | none => some (0, bytes.length)
@@ -149,8 +156,44 @@ def «split/3» (subject pattern options : Term) : Except Exception Term :=
           else split
         .ok (Term.list (split.map binary))
       | none => badarg
-    | _, _ => unsupported pattern
-  | none => unsupported pattern
+    | _, _ => badarg
+  | none => badarg
+
+/-- Compile a nonempty binary, or a nonempty list of them, for searches: to
+`{bm, Ref}` for one and `{ac, Ref}` for more. The reference is the process's
+next one, as `make_ref/0` allocates it, and names the patterns. -/
+def «compile_pattern/1» (_ : Dispatcher) (pattern : Term) : Result :=
+  match patterns? pattern with
+  | some patterns => do
+    let env ← get
+    let id := env.refCounter + 1
+    set { env with refCounter := id }
+    .ok (.tuple #[.atom (compiledTag patterns),
+      .reference (env.currentPid ++ [id]) (some (.binaryPattern patterns))])
+  | none => .error (.error (.atom "badarg"))
+
+theorem compile_pattern_apply (dispatcher : Dispatcher) (pattern : Term) (env : Environment) :
+    «compile_pattern/1» dispatcher pattern env =
+      match patterns? pattern with
+      | some patterns =>
+        (.ok (.tuple #[.atom (compiledTag patterns),
+          .reference (env.currentPid ++ [env.refCounter + 1]) (some (.binaryPattern patterns))]),
+          { env with refCounter := env.refCounter + 1 })
+      | none => (.error (.error (.atom "badarg")), env) := by
+  unfold «compile_pattern/1»
+  split
+  · rename_i patterns _
+    change (Result.get fun initial => Result.set { initial with refCounter := initial.refCounter + 1 }
+      (.ok (Term.tuple #[.atom (compiledTag patterns), .reference (initial.currentPid ++ [initial.refCounter + 1])
+        (some (.binaryPattern patterns))]))) env = _
+    simp
+  · simp
+
+/-- Searches take the patterns `compile_pattern/1` compiled. -/
+@[simp] theorem searchPatterns?_compiled (patterns : List (List UInt8)) (id : List Nat) :
+    searchPatterns? (.tuple #[.atom (compiledTag patterns), .reference id (some (.binaryPattern patterns))]) =
+      some patterns := by
+  simp [searchPatterns?]
 
 def «split/2» (subject pattern : Term) : Except Exception Term :=
   «split/3» subject pattern .nil
@@ -159,7 +202,7 @@ def «split/2» (subject pattern : Term) : Except Exception Term :=
 pattern at that position, or `nomatch`. A `{scope, Part}` restricts matches
 to `Part`, and a later scope replaces an earlier one. -/
 def «match/3» (subject pattern options : Term) : Except Exception Term :=
-  match bytes? subject, patterns? pattern, Term.properList? options with
+  match bytes? subject, searchPatterns? pattern, Term.properList? options with
   | some bytes, some patterns, some options =>
     match matchScope? bytes.length (some (0, bytes.length)) options with
     | some (low, high) =>
@@ -167,7 +210,7 @@ def «match/3» (subject pattern options : Term) : Except Exception Term :=
       | some (position, length) => .ok (.tuple #[.integer position, .integer length])
       | none => .ok (.atom "nomatch")
     | none => badarg
-  | _, _, _ => unsupported pattern
+  | _, _, _ => badarg
 
 def «match/2» (subject pattern : Term) : Except Exception Term :=
   «match/3» subject pattern .nil
@@ -365,7 +408,7 @@ theorem split_global_intercalate (c : UInt8) (separated : List (List UInt8))
     (List.intercalate [c] separated).length 0 nonempty absent ?_ (by simp)
   · have pattern : bytes? (.bitstring ⟨#[c]⟩ 0 (Term.Bitstring.valid_aligned _)) = some [c] :=
       bytes?_binary [c]
-    simp [«split/3», bytes?_binary, patterns?, pattern, Term.properList?, splitOptions?, whole,
+    simp [«split/3», bytes?_binary, searchPatterns?, patterns?, pattern, Term.properList?, splitOptions?, whole,
       binary_eq]
   · exact length_le_intercalate c separated
 
@@ -380,7 +423,7 @@ theorem split_first (c : UInt8) (before after : List UInt8) (absent : c ∉ befo
   have pattern : bytes? (.bitstring ⟨#[c]⟩ 0 (Term.Bitstring.valid_aligned _)) = some [c] :=
     bytes?_binary [c]
   obtain ⟨fuel, size⟩ : ∃ fuel, (before ++ c :: after).length = fuel + 1 := ⟨_, by simp; rfl⟩
-  simp only [«split/2», «split/3», bytes?_binary, pattern, patterns?, Term.properList?,
+  simp only [«split/2», «split/3», bytes?_binary, pattern, searchPatterns?, patterns?, Term.properList?,
     splitOptions?, Option.bind_some]
   generalize (before ++ c :: after).length = n at first size ⊢
   subst size
@@ -394,7 +437,7 @@ theorem split_absent (c : UInt8) (bytes : List UInt8) (absent : c ∉ bytes) :
   have pattern : bytes? (.bitstring ⟨#[c]⟩ 0 (Term.Bitstring.valid_aligned _)) = some [c] :=
     bytes?_binary [c]
   have none := find_none c 0 bytes.length bytes 0 absent
-  simp only [«split/2», «split/3», bytes?_binary, pattern, patterns?, Term.properList?,
+  simp only [«split/2», «split/3», bytes?_binary, pattern, searchPatterns?, patterns?, Term.properList?,
     splitOptions?, Option.bind_some]
   generalize bytes.length = n at none ⊢
   cases n <;> simp [parts, none, binary_eq]
@@ -408,7 +451,7 @@ theorem match_first (c : UInt8) (before after : List UInt8) (absent : c ∉ befo
     (Nat.zero_le _) (by simp)
   have pattern : bytes? (.bitstring ⟨#[c]⟩ 0 (Term.Bitstring.valid_aligned _)) = some [c] :=
     bytes?_binary [c]
-  simp only [«match/2», «match/3», bytes?_binary, pattern, patterns?, Term.properList?, matchScope?]
+  simp only [«match/2», «match/3», bytes?_binary, pattern, searchPatterns?, patterns?, Term.properList?, matchScope?]
   generalize (before ++ c :: after).length = n at first ⊢
   simp [first]
 
@@ -418,7 +461,7 @@ theorem match_absent (c : UInt8) (bytes : List UInt8) (absent : c ∉ bytes) :
         (.bitstring ⟨#[c]⟩ 0 (Term.Bitstring.valid_aligned _)) = .ok (.atom "nomatch") := by
   have pattern : bytes? (.bitstring ⟨#[c]⟩ 0 (Term.Bitstring.valid_aligned _)) = some [c] :=
     bytes?_binary [c]
-  simp [«match/2», «match/3», bytes?_binary, pattern, patterns?, Term.properList?, matchScope?,
+  simp [«match/2», «match/3», bytes?_binary, pattern, searchPatterns?, patterns?, Term.properList?, matchScope?,
     find_none c 0 bytes.length bytes 0 absent]
 
 theorem last_binary (bytes : List UInt8) (nonempty : bytes ≠ []) :

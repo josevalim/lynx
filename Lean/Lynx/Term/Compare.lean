@@ -219,18 +219,23 @@ def resourceCompare : Option Resource → Option Resource → Ordering
   | none, none => .eq
   | none, some _ => .lt
   | some _, none => .gt
-  | some first, some _ => nomatch first
+  | some (.binaryPattern first), some (.binaryPattern second) => Ord.compare first second
 
 private instance : Std.TransCmp resourceCompare where
   eq_swap {first second} := by
-    rcases first with _ | ⟨⟨⟩⟩ <;> rcases second with _ | ⟨⟨⟩⟩ <;> rfl
+    rcases first with _ | ⟨⟨first⟩⟩ <;> rcases second with _ | ⟨⟨second⟩⟩ <;>
+      simp only [resourceCompare, Ordering.swap_lt, Ordering.swap_gt, Ordering.swap_eq]
+    exact Std.OrientedCmp.eq_swap
   isLE_trans {first second third} := by
-    rcases first with _ | ⟨⟨⟩⟩ <;> rcases second with _ | ⟨⟨⟩⟩ <;>
-      rcases third with _ | ⟨⟨⟩⟩ <;> simp [resourceCompare]
+    rcases first with _ | ⟨⟨first⟩⟩ <;> rcases second with _ | ⟨⟨second⟩⟩ <;>
+      rcases third with _ | ⟨⟨third⟩⟩ <;> simp only [resourceCompare, Ordering.isLE_lt,
+        Ordering.isLE_eq, Ordering.isLE_gt, implies_true, Bool.false_eq_true, false_implies]
+    all_goals first | exact Std.TransCmp.isLE_trans | (intro _ h; exact h) | (intro h; exact h)
 
 private theorem resourceCompare_eq_iff (first second : Option Resource) :
     resourceCompare first second = .eq ↔ first = second := by
-  rcases first with _ | ⟨⟨⟩⟩ <;> rcases second with _ | ⟨⟨⟩⟩ <;> simp [resourceCompare]
+  rcases first with _ | ⟨⟨first⟩⟩ <;> rcases second with _ | ⟨⟨second⟩⟩ <;>
+    simp [resourceCompare]
 
 /-- The order of reference identities and their resources, which execution uses. -/
 def referenceIdentityCompare : List Nat × Option Resource → List Nat × Option Resource → Ordering :=

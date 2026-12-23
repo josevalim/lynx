@@ -234,6 +234,7 @@
   "encode_unsigned/1": {"pure": true},
   "copy/2": {"pure": true},
   "copy/1": {"pure": true},
+  "compile_pattern/1": {"pure": false},
   "at/2": {"pure": true}},
  "atomics":
  {"put/3": {"pure": false},

@@ -82,7 +82,7 @@ public theorem _root_.Lynx.Unicode.convert.equivariant (ρ : Renaming) (latin1 :
 -- Helpers built-ins call, and `cancel_timer/2`, which its marked variant calls
 -- once it finds that the reply is not the time a timer had left.
 lynx_internal_equivariant_lemmas
-  Lynx.ReceiveTimeout.ofTerm Lynx.Term.sendAfter Lynx.Term.integralFloat Lynx.Term.integralNumber
+  Lynx.Binary.bytes? Lynx.Binary.patternList? Lynx.Binary.patterns? Lynx.ReceiveTimeout.ofTerm Lynx.Term.sendAfter Lynx.Term.integralFloat Lynx.Term.integralNumber
   Lynx.Term.mathFloat Lynx.Term.mathPow Lynx.Term.sqrtFloat Lynx.Term.sqrtNumber
   Erlang.erlang.«cancel_timer/2»
   Lynx.Atomics.signedOption Lynx.Atomics.word Lynx.Atomics.index Lynx.Atomics.increment
@@ -103,6 +103,30 @@ public theorem _root_.Erlang.erlang.«make_ref/0».equivariant (ρ : Lynx.Concur
     (dispatcher : Lynx.Dispatcher) :
     Lynx.Concurrent.Equivariant.Rel ρ owner (Erlang.erlang.«make_ref/0» dispatcher) (Erlang.erlang.«make_ref/0» dispatcher) :=
   Lynx.Concurrent.Kernel.ResultRenamed.make_ref owner dispatcher dispatcher
+
+/-- `compile_pattern/1` allocates the renamed reference in a renamed process,
+naming the same patterns, which hold no pids or references. -/
+public theorem _root_.Erlang.binary.«compile_pattern/1».equivariant (ρ : Lynx.Concurrent.Kernel.Renaming)
+    (owner : Lynx.PID) (dispatcher : Lynx.Dispatcher) (pattern : Lynx.Term) :
+    Lynx.Concurrent.Equivariant.Rel ρ owner (Erlang.binary.«compile_pattern/1» dispatcher pattern)
+      (Erlang.binary.«compile_pattern/1» dispatcher (pattern.rename ρ)) := by
+  unfold Erlang.binary.«compile_pattern/1»
+  rw [Lynx.Binary.patterns?.equivariant]
+  cases Lynx.Binary.patterns? pattern with
+  | none => exact .error _
+  | some patterns =>
+    refine .get fun env fits => ?_
+    have shift := fits.one
+    have same := fits.owned
+    subst same
+    have renamedEnv : ({ ρ.envOf env.currentPid env with
+        refCounter := (ρ.envOf env.currentPid env).refCounter + 1 } : Environment) =
+        ρ.envOf env.currentPid { env with refCounter := env.refCounter + 1 } := by
+      simp [Lynx.Concurrent.Kernel.Renaming.envOf, shift]
+    show Lynx.Concurrent.Kernel.ResultRenamed ρ env.currentPid _ (Result.set _ _) (Result.set _ _)
+    rw [renamedEnv]
+    refine .set _ (.ok ?_)
+    simp [Concurrent.Equivariant.Renames.rename, Lynx.Concurrent.Kernel.Renaming.envOf, shift]
 
 public theorem _root_.Lynx.Term.sendElsewhere.equivariant (ρ : Lynx.Concurrent.Kernel.Renaming) (owner : Lynx.PID)
     (destination : Lynx.Term) :

@@ -18,17 +18,24 @@ abbrev PID := List Nat
 /-- Immutable data a reference names, as the magic references OTP's built-ins
 return name theirs. -/
 inductive Resource where
+  /-- The nonempty binaries `binary:compile_pattern/1` compiled. -/
+  | binaryPattern (patterns : List (List UInt8))
 deriving Repr
 
 /-- Compare resources in evaluation. -/
-def Resource.beq : Resource → Resource → Bool :=
-  nofun
+def Resource.beq : Resource → Resource → Bool
+  | .binaryPattern first, .binaryPattern second => first == second
 
 instance : BEq Resource := ⟨Resource.beq⟩
 
 instance : LawfulBEq Resource where
-  eq_of_beq {first} := nomatch first
-  rfl {resource} := nomatch resource
+  eq_of_beq {first second} equal := by
+    cases first; cases second
+    change ((_ : List (List UInt8)) == _) = true at equal
+    rw [eq_of_beq equal]
+  rfl {resource} := by
+    cases resource
+    exact beq_self_eq_true (α := List (List UInt8)) _
 
 open _root_.Lynx.Term.Bitstring.Measure in
 inductive Term where

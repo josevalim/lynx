@@ -76,6 +76,56 @@ private meta def matchCases : List ((Term × Term × Term) × Except Exception T
 #guard matchCases.all fun ((subject, pattern, options), expected) =>
   same (Erlang.binary.«match/3» subject pattern options) expected
 
+-- Compiled patterns, from Erlang/OTP 29.1.2. Compiling allocates the
+-- process's next reference, which names the patterns, and nothing on `badarg`.
+private meta def compile (pattern : Term) (env : Environment := {}) : Outcome Term × Environment :=
+  Result.run (Erlang.binary.«compile_pattern/1» (Dispatcher.ofTable [] 0) pattern) env []
+
+private meta def compiled (pattern : Term) (env : Environment := {}) : Term :=
+  match (compile pattern env).1 with
+  | .ok term => term
+  | _ => .nil
+
+private meta def compileCases : List (Term × Option String) := [
+  (bin "ab", some "bm"), (bins ["ab"], some "bm"), (bins ["a", "a"], some "ac"),
+  (bin "", none), (.nil, none), (bins [""], none), (bins ["a", ""], none),
+  (Term.list [bin "a", .bitstring ⟨#[194]⟩ 7 (by decide)], none), (.cons (bin "a") (bin "b"), none),
+  (.bitstring ⟨#[32]⟩ 3 (by decide), none), (Term.list [.atom "a"], none), (compiled (bin "a"), none)]
+
+#guard compileCases.all fun (pattern, tag) =>
+  match compile pattern, tag with
+  | (.ok (.tuple ⟨[.atom name, .reference [1] (some (.binaryPattern _))]⟩), { refCounter := 1, .. }),
+    some expected => name == expected
+  | (.error (.error (.atom "badarg")), { refCounter := 0, .. }), none => true
+  | _, _ => false
+
+-- Each compilation takes the next reference.
+#guard match (compile (bin "a") { refCounter := 4 }).1 with
+  | .ok (.tuple ⟨[_, .reference [5] _]⟩) => true
+  | _ => false
+
+/-- A `{Tag, Ref}` with the tag of the other kind of compiled pattern. -/
+private meta def retag (tag : String) : Term → Term
+  | .tuple ⟨[_, reference]⟩ => .tuple #[.atom tag, reference]
+  | term => term
+
+-- Searches take compiled patterns only as `compile_pattern/1` returned them.
+private meta def compiledCases : List (Term × Except Exception Term × Except Exception Term) := [
+  (compiled (bin "a"), .ok (.tuple #[.integer 2, .integer 1]), .ok (bins ["xb", "b"])),
+  (compiled (bins ["a", "b"]), .ok (.tuple #[.integer 1, .integer 1]), .ok (bins ["x", "", "", ""])),
+  (retag "ac" (compiled (bin "a")), badarg, badarg),
+  (retag "bm" (compiled (bins ["a", "b"])), badarg, badarg),
+  (retag "cm" (compiled (bin "a")), badarg, badarg),
+  (.tuple #[.atom "bm", .reference [1]], badarg, badarg),
+  (.tuple #[.atom "bm", bin "a"], badarg, badarg),
+  (.tuple #[.atom "bm", .reference [1] (some (.binaryPattern [[97]])), .atom "x"], badarg, badarg)]
+
+#guard compiledCases.all fun (pattern, matched, split) =>
+  same (Erlang.binary.«match/2» (bin "xbab") pattern) matched &&
+    same (Erlang.binary.«split/3» (bin "xbab") pattern global) split
+
+#guard same (Erlang.binary.«match/2» (.atom "xbab") (compiled (bin "a"))) badarg
+
 #guard same (Erlang.binary.«last/1» (bin "ab]")) (.ok (.integer 93))
 #guard same (Erlang.binary.«last/1» (bin "")) badarg
 
