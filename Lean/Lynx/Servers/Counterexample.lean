@@ -153,10 +153,12 @@ private inductive Searched where
   | done (visited : Nat) (canceled : Bool)
   | stopped (visited : Nat) (reason : String)
 
-/-- Milliseconds since `started`, read again each time it is given another
-`_level`, so that it is not computed once. -/
-@[noinline] private unsafe def elapsedSince (started : Nat) (_level : Nat) : Nat :=
-  unsafeBaseIO do return (← IO.monoMsNow) - started
+/-- Heartbeats of this thread since `started`, read again each time it is given
+another `_level`, so that it is not computed once. They count small allocations,
+not time, so they do not depend on how busy the machine is, but miss most work
+on large binaries and integers. -/
+@[noinline] private unsafe def heartbeatsSince (started : Nat) (_level : Nat) : Nat :=
+  unsafeBaseIO do return (← IO.getNumHeartbeats) - started
 
 /-- Whether an event records a state or starts a turn of a loop, which is what
 a law states of every point of a run reads (`Lynx.Servers.always`). -/
@@ -197,7 +199,7 @@ private def expand (frontier : List (Config Term × Hist × List Event)) (visite
 /-- Explore the runs of a law's root breadth first, level by level, each of at
 most `limit` steps, taking forced steps alone and visiting each configuration
 once, for a state a server records that its invariant rejects, reached in as
-few steps as these runs allow. It stops once `deadline` milliseconds passed
+few steps as these runs allow. It stops once `deadline` heartbeats passed
 since `started`, or after visiting `cap` configurations. -/
 private unsafe def search (checks : List Check) (limit started deadline cap : Nat)
     (frontier : List (Config Term × Hist × List Event)) (steps : Nat) (visited : Std.HashSet (MemoKey Term))
@@ -214,7 +216,7 @@ private unsafe def search (checks : List Check) (limit started deadline cap : Na
   | some broken => (.broken broken, seen)
   | none =>
     if frontier.isEmpty then (.done visited.size canceled, seen)
-    else if elapsedSince started steps > deadline then (.stopped visited.size "it ran out of time", seen)
+    else if heartbeatsSince started steps > deadline then (.stopped visited.size "it ran out of heartbeats", seen)
     else if visited.size > cap then (.stopped visited.size "it visited too many configurations", seen)
     else
       if steps ≥ limit then (.done visited.size canceled, seen) else
@@ -330,13 +332,13 @@ private structure Delivered where
   stopped : Bool := false
 
 /-- Deliver each message a server received to each state it waited in, at
-most `pairCap` pairs, until `deadline` milliseconds passed since `started`. -/
+most `pairCap` pairs, until `deadline` heartbeats passed since `started`. -/
 private unsafe def stepFrom (check : Check) (seen : Seen) (started deadline : Nat) : Delivered :=
   let pid := [check.index + 1]
   let pairs := (seen.states.reverse.flatMap fun state => seen.messages.reverse.map (state, ·)).take pairCap
   pairs.foldl (init := {}) fun delivered ((state, before, config), (message, earlier)) =>
     if delivered.stopped then delivered
-    else if elapsedSince started delivered.tried > deadline then { delivered with stopped := true }
+    else if heartbeatsSince started delivered.tried > deadline then { delivered with stopped := true }
     else
       let delivered := { delivered with tried := delivered.tried + 1 }
       match runAlone pid 1000 (deliver config pid message) with
@@ -384,10 +386,10 @@ private def describeSteps (name invariant : String) (steps : List Step) : List S
 
 /-- Search the runs of a law's root, `law turns instances`, at growing bounds,
 for a state a server records that its invariant rejects, each run taking at
-most `limit` steps, and the search stopping after `budget` milliseconds or
+most `limit` steps, and the search stopping after `budget` heartbeats or
 `cap` configurations. When it finds none, deliver each message a server
 received to each state it waited in, satisfying its invariant, for at most
-`budget` milliseconds more, for a step that breaks its invariant. `invariants`
+`budget` heartbeats more, for a step that breaks its invariant. `invariants`
 are the servers' invariants, by their index, their name and how reports name
 the invariant (`Check.invariant`), telling whether they
 hold of a state, or `none` when they cannot tell. Describes what it found, or
@@ -395,7 +397,7 @@ else what was explored. -/
 unsafe def findBrokenInvariant (invariants : List (Nat × String × String × (Term → Option Bool)))
     (law : Nat → Nat → Result) (limit budget cap : Nat) : String :=
   let checks := invariants.map fun (index, name, invariant, holds) => (⟨index, name, invariant, holds⟩ : Check)
-  let started := elapsedSince 0 limit
+  let started := heartbeatsSince 0 limit
   match explore checks law limit started budget cap bounds #[] (checks.map fun _ => {}) with
   | (some found, _, _, _) => found
   | (none, explored, stopped, seen) =>
@@ -836,7 +838,7 @@ private unsafe def searchAlways (fails : List Event → Bool) (limit started dea
   | some (_, _, events) => .broken events
   | none =>
     if frontier.isEmpty then .done visited.size canceled
-    else if elapsedSince started steps > deadline then .stopped visited.size "it ran out of time"
+    else if heartbeatsSince started steps > deadline then .stopped visited.size "it ran out of heartbeats"
     else if visited.size > cap then .stopped visited.size "it visited too many configurations"
     else if steps ≥ limit then .done visited.size canceled
     else
@@ -847,11 +849,11 @@ private unsafe def searchAlways (fails : List Event → Bool) (limit started dea
 for a point where its `always:` does not hold: `checks` of the states its
 servers, named `names`, and its clients, of roles named `roles`, last carried.
 Each run takes at most `limit` steps, and the search stops after `budget`
-milliseconds or `cap` configurations. Describes the run it found, or else
+heartbeats or `cap` configurations. Describes the run it found, or else
 what was explored. -/
 unsafe def findBrokenAlways (names roles : List Term) (checks : List (Term → Term → Except Exception Term))
     (law : Nat → Nat → Result) (limit budget cap : Nat) : String :=
-  let started := elapsedSince 0 limit
+  let started := heartbeatsSince 0 limit
   let rec explore : List (Nat × Nat) → Array String → Option String × Array String × Option String
     | [], explored => (none, explored, none)
     | (instances, turns) :: rest, explored =>
