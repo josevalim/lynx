@@ -333,12 +333,12 @@ the search succeeds, the goal is left as it is.
 The goal may also be that of a law over any number of clients and turns,
 `∀ depth turns instances, Lynx.Servers.invariably [invariant, ...] computation`,
 with or without those variables introduced, as the runner states it. The
-search then runs the law's root at small bounds, growing them for up to 30
-seconds, and fails with the shortest schedule at its bounds in which a server
-records a state its invariant rejects. When it finds none, it delivers each
-message a server received to each state it waited in, for up to 30 seconds
-more, and fails with a message that breaks an invariant from a state that
-satisfies it. Both were seen in runs of the law, so no invariant proves it with
+search then runs the law's root at small bounds, growing them for up to 750
+million heartbeats, and fails with the shortest schedule at its bounds in which
+a server records a state its invariant rejects. When it finds none, it delivers
+each message a server received to each state it waited in, for up to as many
+heartbeats more, and fails with a message that breaks an invariant from a state
+that satisfies it. Both were seen in runs of the law, so no invariant proves it with
 `Lynx.Concurrent.Invariably.root` or `Lynx.Concurrent.Invariably.of_receives`: the
 law fails at larger bounds, or holds only because of the order clients send
 in. Otherwise it fails with what it explored and what may remain to prove.
@@ -389,6 +389,13 @@ private meta def searchCounterexample : TacticM Unit := do
 /-- The call depth the search of a law over any number of clients and turns
 runs its servers and invariants at. -/
 private meta def unboundedDepth : Nat := 16
+
+/-- The most heartbeats the search of a law over any number of clients and
+turns takes, over all its bounds. The search also stops at a million
+configurations at one bound, which cost compiled programs with cheap steps
+about half as many heartbeats. So this limit is for programs whose steps
+allocate much. -/
+private meta def unboundedHeartbeats : Nat := 750000000
 
 /-- The name of a law's server, from its invariant's helper
 `«law:invariants:server/n»`, or `«law:invariants#i:server/n»` for the `i`-th of
@@ -480,7 +487,7 @@ private meta def searchUnbounded : TacticM Unit := do
       (← mkListLit (← mkAppM ``Prod #[mkConst ``Nat, ← mkAppM ``Prod #[mkConst ``String,
         ← mkAppM ``Prod #[mkConst ``String, ← mkArrow (mkConst ``Lynx.Term) (← mkAppM ``Option #[mkConst ``Bool])]]])
         checks.toList) law
-      (mkNatLit 1000) (mkNatLit 30000) (mkNatLit 1000000)
+      (mkNatLit 1000) (mkNatLit unboundedHeartbeats) (mkNatLit 1000000)
     let report ← unsafe evaluateApart String "lynx_counterexample" "search" (← Term.getDeclName?)
       `_lynx_counterexample (mkConst ``String) search (safety := .unsafe)
     throwError report
@@ -516,7 +523,7 @@ private meta def searchAlways : TacticM Unit := do
       let names ← fvars.mapM (·.getUserName)
       throwError "lynx_counterexample runs closed programs, but this law depends on {names.toList}"
     let search := mkAppN (mkConst ``Lynx.Servers.findBrokenAlways)
-      #[names, roles, checks, law, mkNatLit 1000, mkNatLit 30000, mkNatLit 1000000]
+      #[names, roles, checks, law, mkNatLit 1000, mkNatLit unboundedHeartbeats, mkNatLit 1000000]
     let report ← unsafe evaluateApart String "lynx_counterexample" "search" (← Term.getDeclName?)
       `_lynx_counterexample (mkConst ``String) search (safety := .unsafe)
     throwError report
