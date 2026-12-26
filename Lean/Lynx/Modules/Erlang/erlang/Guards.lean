@@ -58,6 +58,17 @@ def «setelement/3» (index input value : Term) : Except Exception Term :=
     else throw (.error (.atom "badarg"))
   | _, _ => throw (.error (.atom "badarg"))
 
+/-- Remove an existing entry using Erlang's one-based tuple positions. The array
+of entries is converted to a list and back, as core does not expose the body of
+`Array.eraseIdx`. -/
+def «delete_element/2» (index input : Term) : Except Exception Term :=
+  match index, input with
+  | .integer n, .tuple entries =>
+    if 1 ≤ n ∧ n ≤ entries.size then
+      .ok (.tuple ⟨entries.toList.eraseIdx (n.toNat - 1)⟩)
+    else throw (.error (.atom "badarg"))
+  | _, _ => throw (.error (.atom "badarg"))
+
 def «is_pid/1» : Term → Except Exception Term
   | .pid _ => .ok Term.true
   | _ => .ok Term.false
