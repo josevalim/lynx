@@ -9,10 +9,12 @@ defmodule SumProofsTest do
   def sum([x | xs]), do: x + sum(xs)
 
   laws "sum" do
-    law sum_empty,
-      ensures: sum([]) == 0,
+    law sum_singleton(x),
+      requires: is_integer(x),
+      ensures: sum([x]) == x,
       proof: ~LEAN"""
-      simp [«sum_empty:ensures/0», «sum/1»]
+      cases x <;> simp [«sum_singleton:requires/1», «sum_singleton:ensures/1»,
+        «sum/1»] at requires ⊢
       """
 
     law sum_append(l, r),

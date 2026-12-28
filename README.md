@@ -96,9 +96,9 @@ use them, under the following strategies:
 ### Elixir
 
 Use Lynx with ExUnit to run proofs alongside ordinary tests. Save this example
-as `test/laws/sum_test.exs`. It defines a recursive sum and proves that the empty
-list sums to zero and that, for integer lists, summing each list and adding the
-results equals summing their concatenation:
+as `test/laws/sum_test.exs`. It defines a recursive sum and proves that a list
+with a single integer sums to that integer and that, for integer lists, summing
+each list and adding the results equals summing their concatenation:
 
 ```elixir
 defmodule SumProofsTest do
@@ -109,10 +109,12 @@ defmodule SumProofsTest do
   def sum([x | xs]), do: x + sum(xs)
 
   laws "sum" do
-    law sum_empty,
-      ensures: sum([]) == 0,
+    law sum_singleton(x),
+      requires: is_integer(x),
+      ensures: sum([x]) == x,
       proof: ~LEAN"""
-      simp [«sum_empty:ensures/0», «sum/1»]
+      cases x <;> simp [«sum_singleton:requires/1», «sum_singleton:ensures/1»,
+        «sum/1»] at requires ⊢
       """
 
     law sum_append(l, r),
@@ -165,13 +167,14 @@ predicate functions of the module:
 
 ```erlang
 -module(sum_proofs).
--export([sum/1, sum_empty_ensures/0,
+-export([sum/1, sum_singleton_requires/1, sum_singleton_ensures/1,
          sum_append_requires/2, sum_append_ensures/2]).
 
 sum([]) -> 0;
 sum([X | Xs]) -> X + sum(Xs).
 
-sum_empty_ensures() -> sum([]) == 0.
+sum_singleton_requires(X) -> is_integer(X).
+sum_singleton_ensures(X) -> sum([X]) == X.
 sum_append_requires(L, R) -> is_integer_list(L) andalso is_integer_list(R).
 sum_append_ensures(L, R) -> sum(L) + sum(R) == sum(L ++ R).
 
@@ -187,8 +190,9 @@ import Lynx.Lean
 
 Lynx.verify(:sum_proofs, [
   %{
-    name: {:sum_empty, []},
-    ensures: :sum_empty_ensures,
+    name: {:sum_singleton, [Lynx.var(:x)]},
+    requires: :sum_singleton_requires,
+    ensures: :sum_singleton_ensures,
     proof: ~LEAN"""
     (SAME PROOF AS ABOVE)
     """
