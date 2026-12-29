@@ -1327,6 +1327,10 @@ defmodule Lynx.Case do
   and reports a schedule that reaches a point where `:always` does not hold
   of the states the servers and clients last carried.
 
+  Each of these searches stops after four times `maxHeartbeats`. Raise it on
+  a laws group with `options: [maxHeartbeats: n]`, or set it to 0 to search
+  without a limit. Keep in mind `ExUnit`'s default timeout still apply.
+
   ## Executable definition
 
   Like `law/2`, `unbounded_server_law/2` also defines a public function
