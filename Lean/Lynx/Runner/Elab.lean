@@ -333,13 +333,13 @@ the search succeeds, the goal is left as it is.
 The goal may also be that of a law over any number of clients and turns,
 `∀ depth turns instances, Lynx.Servers.invariably [invariant, ...] computation`,
 with or without those variables introduced, as the runner states it. The
-search then runs the law's root at small bounds, growing them for up to
-`counterexampleFactor` times `maxHeartbeats`, and fails with the shortest
-schedule at its bounds in which a server records a state its invariant rejects.
-When it finds none, it delivers each message a server received to each state it
-waited in, for up to as many heartbeats more, and fails with a message that
-breaks an invariant from a state that satisfies it. Both were seen in runs of
-the law, so no invariant proves it with
+search then runs the law's root at small bounds, growing them for up to four
+times `maxHeartbeats`, or without a limit when it is 0, and fails with the
+shortest schedule at its bounds in which a server records a state its invariant
+rejects. When it finds none, it delivers each message a server received to each
+state it waited in, for up to as many heartbeats more, and fails with a message
+that breaks an invariant from a state that satisfies it. Both were seen in runs
+of the law, so no invariant proves it with
 `Lynx.Concurrent.Invariably.root` or `Lynx.Concurrent.Invariably.of_receives`: the
 law fails at larger bounds, or holds only because of the order clients send
 in. Otherwise it fails with what it explored and what may remain to prove.
@@ -395,9 +395,7 @@ private meta def unboundedDepth : Nat := 16
 clients and turns takes, over all its bounds. It runs in a task of its own
 (`evaluateApart`), so it takes none of the law's heartbeats, and compiled code
 allocates faster than elaboration. With the default `maxHeartbeats`, that
-is 800 million heartbeats, about 30 seconds of compiled code, while the largest
-search among the model checker examples takes 339 million to reach a million
-configurations. -/
+is 800 million heartbeats, about 30 seconds of compiled code. -/
 private meta def counterexampleFactor : Nat := 4
 
 /-- The heartbeats the search of a law over any number of clients and turns
