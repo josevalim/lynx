@@ -178,6 +178,7 @@
   "div/2": {"kind": "except"},
   "demonitor/2": {"kind": "result"},
   "demonitor/1": {"kind": "result"},
+  "delete_element/2": {"kind": "except"},
   "convert_time_unit/3": {"kind": "except"},
   "ceil/1": {"kind": "except"},
   "cancel_timer/2": {"marked": true, "kind": "result"},

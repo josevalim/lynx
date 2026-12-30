@@ -50,6 +50,28 @@ theorem setelement_bad_index (entries : Array Term) (n : Int) (value : Term)
   have : ¬ (1 ≤ n ∧ n ≤ entries.size) := by omega
   simp [«setelement/3», this]
 
+theorem delete_element_removes (before after : List Term) (value : Term) :
+    «delete_element/2» (.integer (before.length + 1)) (.tuple ⟨before ++ value :: after⟩) =
+      .ok (.tuple ⟨before ++ after⟩) := by
+  have lower : (1 : Int) ≤ before.length + 1 := by omega
+  have upper : (before.length : Int) + 1 ≤ before.length + (after.length + 1) := by omega
+  simp [«delete_element/2», lower, upper, List.eraseIdx_append_of_length_le]
+
+theorem delete_element_bad_index (entries : Array Term) (n : Int)
+    (invalid : n < 1 ∨ entries.size < n) :
+    «delete_element/2» (.integer n) (.tuple entries) = .error (.error (.atom "badarg")) := by
+  have : ¬ (1 ≤ n ∧ n ≤ entries.size) := by omega
+  simp [«delete_element/2», this]
+
+theorem delete_element_values :
+    «delete_element/2» (.integer 2) (.tuple #[.atom "a", .atom "b", .atom "c"]) =
+      .ok (.tuple #[.atom "a", .atom "c"]) ∧
+    «delete_element/2» (.integer 1) (.tuple #[.atom "a"]) = .ok (.tuple #[]) ∧
+    «delete_element/2» (.float ⟨false, 1023, 0⟩) (.tuple #[.atom "a"]) =
+      .error (.error (.atom "badarg")) ∧
+    «delete_element/2» (.integer 1) (Term.list [.atom "a"]) = .error (.error (.atom "badarg")) :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
 private def identityFun (args : Array Term) : Result :=
   match args.toList with
   | [value] => .ok value
