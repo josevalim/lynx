@@ -694,9 +694,7 @@ theorem isMember_rename (value : Term) : ∀ terms : List Term,
 /-- Erasing an element and renaming commute. -/
 @[simp] theorem renameList_eraseIdx (terms : List Term) (index : Nat) :
     Term.renameList ρ (terms.eraseIdx index) = (Term.renameList ρ terms).eraseIdx index := by
-  induction terms generalizing index with
-  | nil => rfl
-  | cons head tail ih => cases index <;> simp [Term.renameList_cons, ih]
+  simp [Term.renameList_eq, List.eraseIdx_eq_take_drop_succ]
 
 @[simp] theorem length_renameList (terms : List Term) : (Term.renameList ρ terms).length = terms.length := by
   simp [Term.renameList_eq]
