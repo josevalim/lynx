@@ -597,6 +597,128 @@ defmodule Lynx.CoreToLeanjTest do
             }, [{:external, :entry, 1, []}]} = translate(definitions([definition(:entry, body)]))
   end
 
+  test "calls a fun that is only applied directly, without binding it" do
+    fun = :cerl.c_var(:F)
+    arg = :cerl.c_var(:arg)
+    captured = :cerl.c_var(0)
+
+    body =
+      :cerl.c_let(
+        [fun],
+        :cerl.ann_c_fun(
+          [{:id, {0, 0, :"-entry/1-fun-0-"}}],
+          [arg],
+          :cerl.c_tuple([captured, arg])
+        ),
+        :cerl.c_seq(
+          :cerl.c_apply(fun, [:cerl.c_int(1)]),
+          :cerl.c_apply(fun, [:cerl.c_int(2)])
+        )
+      )
+
+    assert {:ok,
+            %{
+              {:entry, 1} => %{
+                dispatches: false,
+                local_calls: [{:"-entry/1-fun-0-", 2}],
+                translation: %{
+                  "body" => %{
+                    "kind" => "bind",
+                    "vars" => [%{"kind" => "wildcard"}],
+                    "computation" => %{
+                      "kind" => "local_call",
+                      "name" => "-entry/1-fun-0-",
+                      "args" => [%{"name" => 0}, %{"value" => 1}]
+                    },
+                    "body" => %{
+                      "kind" => "local_call",
+                      "name" => "-entry/1-fun-0-",
+                      "args" => [%{"name" => 0}, %{"value" => 2}]
+                    }
+                  }
+                }
+              },
+              {:"-entry/1-fun-0-", 2} => %{
+                translation: %{"params" => [%{"name" => 0}, %{"name" => "arg"}]}
+              }
+            }, []} = translate(definitions([definition(:entry, body)]))
+  end
+
+  test "funs only applied directly are in scope of their let's body alone" do
+    fun = :cerl.c_var(:F)
+    identity = :cerl.c_fun([:cerl.c_var(:arg)], :cerl.c_var(:arg))
+
+    # The fun the inner one applies is the outer one, and g/1 applies its argument.
+    shadowed =
+      :cerl.c_let(
+        [fun],
+        identity,
+        :cerl.c_let(
+          [fun],
+          :cerl.c_fun([:cerl.c_var(:y)], :cerl.c_apply(fun, [:cerl.c_var(:y)])),
+          :cerl.c_seq(:cerl.c_apply(fun, [:cerl.c_int(1)]), call(:g))
+        )
+      )
+
+    applies = :cerl.c_fun([fun], :cerl.c_apply(fun, [:cerl.c_int(2)]))
+
+    assert {:ok, functions, _} =
+             translate(
+               definitions([definition(:entry, shadowed), {:cerl.c_fname(:g, 1), applies}])
+             )
+
+    assert %{
+             {:"-entry/1-anonymous-1-", 2} => %{
+               dispatches: true,
+               translation: %{
+                 "params" => [%{"name" => "F"}, %{"name" => "y"}],
+                 "body" => %{"kind" => "fun_call", "function" => %{"name" => "F"}}
+               }
+             },
+             {:g, 1} => %{
+               dispatches: true,
+               translation: %{"body" => %{"kind" => "fun_call", "function" => %{"name" => "F"}}}
+             }
+           } = functions
+  end
+
+  test "funs used other than by applications with their arity stay function values" do
+    fun = :cerl.c_var(:F)
+    apply = :cerl.c_apply(fun, [:cerl.c_int(1)])
+
+    for use <- [
+          # Escapes as a value.
+          :cerl.c_seq(apply, :cerl.c_tuple([fun])),
+          # Is captured by another fun.
+          :cerl.c_fun([], apply),
+          # Raises badarity.
+          :cerl.c_apply(fun, [:cerl.c_int(1), :cerl.c_int(2)])
+        ] do
+      body =
+        :cerl.c_let(
+          [fun],
+          :cerl.ann_c_fun(
+            [{:id, {0, 0, :"-entry/1-fun-0-"}}],
+            [:cerl.c_var(:arg)],
+            :cerl.c_var(:arg)
+          ),
+          use
+        )
+
+      assert {:ok, %{{:entry, 1} => %{translation: %{"body" => entry}}} = functions, _} =
+               translate(definitions([definition(:entry, body)]))
+
+      assert %{
+               "kind" => "bind",
+               "vars" => [%{"name" => "F"}],
+               "computation" => %{"values" => [%{"kind" => "function"}]}
+             } = entry
+
+      assert %{"params" => [%{"name" => "arg"}]} =
+               functions[{:"-entry/1-fun-0-", 1}].translation
+    end
+  end
+
   test "resolves native segment endianness on the translating platform" do
     # Keep platform-dependent expectations here rather than in fixture snapshots.
     endian = Atom.to_string(:erlang.system_info(:endian))

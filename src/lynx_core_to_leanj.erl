@@ -468,8 +468,11 @@ rename_variables(Tree, Substitution) ->
 translate_definition(Name, Anno, Vars, Body, State0) ->
     Facts = maps:from_list([{Var, {Index, eq}} ||
         {#c_var{name = Var}, Index} <- lists:zip(Vars, lists:seq(0, length(Vars) - 1))]),
+    %% Funs bound by lets are in scope of their let's body only, and their
+    %% variables mean other things in other definitions.
+    LocalFuns = #{Fun => Lifted || Fun := Lifted <- State0#state.local_funs, is_tuple(Fun)},
     State1 = State0#state{name = Name, local_calls = #{}, purity = pure, dispatches = false,
-                          next_var = 0, anonymous = 0, labels = #{},
+                          next_var = 0, anonymous = 0, labels = #{}, local_funs = LocalFuns,
                           size_facts = Facts, size_calls = [],
                           translated = (State0#state.translated)#{Name => pending}},
     {Translated, State2} = expression(Body, State1),
@@ -579,6 +582,18 @@ computation(#c_case{anno = Anno} = Case, State0) ->
 %% chain directly keeps a single expression, evaluated at the same point.
 %% Elixir: (a and b) and c
 %% Lean: Lynx.Except.andAlso (Lynx.Except.andAlso a b) c
+%% A fun bound to a variable that is only applied, as when an inlined function
+%% applies the fun it was given, never escapes. The compiler calls it directly,
+%% and so does the translation, as it does with letrec functions: calls to
+%% function values would go through the dispatcher and consume call depth.
+%% Erlang: Check = fun(M) -> f(X, M) end, Check(Memo)
+%% Lean: «-g/1-fun-0-/2» vMemo vX
+computation(#c_let{vars = [#c_var{name = Name}], arg = #c_fun{vars = Vars} = Fun, body = Body} = Let,
+            State0) ->
+    case only_applied(Name, length(Vars), Body) of
+        true -> applied_function(Name, Fun, Body, State0);
+        false -> let_bind(Let, State0)
+    end;
 computation(#c_let{vars = [#c_var{name = Name}], arg = Arg,
                    body = #c_case{arg = #c_var{name = Name}} = Case} = Let, State0) ->
     case left_operand(Name, Case#c_case{arg = Arg}, []) of
@@ -613,6 +628,11 @@ computation(#c_apply{anno = Anno, op = #c_var{name = {_, _} = Name}, args = Args
                        State0);
         error -> computation_apply(Core, State0)
     end;
+%% A fun bound by a let and only applied, see applied_function/4.
+computation(#c_apply{anno = Anno, op = #c_var{name = Name}, args = Args} = Core,
+            #state{local_funs = LocalFuns} = State0) when is_map_key(Name, LocalFuns) ->
+    {Lifted, _, Captures} = map_get(Name, LocalFuns),
+    expression(Core#c_apply{op = #c_var{anno = Anno, name = Lifted}, args = Captures ++ Args}, State0);
 %% Erlang: F(X, Y)
 %% Lean: Lynx.Dispatcher.pure lynxDispatch vF #[vX, vY], or Lynx.Dispatcher.call
 %% in computations returning Result
@@ -1169,6 +1189,36 @@ local_function(#c_letrec{anno = Anno, defs = [{#c_var{name = Loop},
         local_roots = (State0a#state.local_roots)#{Name => Root}},
     {TranslatedBody, State2} = Translate(Body, State1),
     {TranslatedBody, State2#state{local_funs = State0#state.local_funs}}.
+
+%% Lifts a fun bound by a let as a local function and translates the let's
+%% body with it in scope. It takes the name and parameters the fun's function
+%% value would, its captures first, so both share one definition.
+applied_function(Var, #c_fun{vars = Vars} = Fun, Body, State0) ->
+    Captures = local_captures(Fun, State0, []),
+    {Compiled, State0a} = compiled_name(Fun, State0),
+    Name = {Compiled, length(Captures) + length(Vars)},
+    State1 = State0a#state{
+        local_funs = (State0a#state.local_funs)#{Var => {Name, Compiled, Captures}},
+        defs = (State0a#state.defs)#{Name => {function, Fun#c_fun{vars = Captures ++ Vars}}}},
+    {TranslatedBody, State2} = expression(Body, State1),
+    {TranslatedBody, State2#state{local_funs = State0#state.local_funs}}.
+
+%% Whether a variable is only the function of applications with its arity in
+%% an expression, outside any fun, which would capture it. Applications with
+%% another arity raise badarity through the dispatcher.
+only_applied(Var, Arity, Body) ->
+    {Uses, Applied, Captured} = cerl_trees:fold(fun
+        (#c_var{name = Name}, {Uses, Applied, Captured}) when Name =:= Var ->
+            {Uses + 1, Applied, Captured};
+        (#c_apply{op = #c_var{name = Name}, args = Args}, {Uses, Applied, Captured})
+                when Name =:= Var, length(Args) =:= Arity ->
+            {Uses, Applied + 1, Captured};
+        (#c_fun{} = Fun, {Uses, Applied, Captured}) ->
+            {Uses, Applied, Captured orelse lists:member(Var, cerl_trees:free_variables(Fun))};
+        (_, Acc) ->
+            Acc
+    end, {0, 0, false}, Body),
+    Uses > 0 andalso Uses =:= Applied andalso not Captured.
 
 %% Whether a letrec is the loop OTP lowers a receive to.
 receive_loop(#c_letrec{defs = [{#c_var{name = Loop}, #c_fun{vars = [], body = #c_let{arg = #c_primop{
